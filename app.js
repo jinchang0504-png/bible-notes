@@ -1,4 +1,4 @@
-import { createTouchFilter, FINGER_SIZE, LIMITS, merge, nibPath, nibRadii, paint, rubs, strokePath } from './touch.js';
+import { createTouchFilter, FINGER_SIZE, LIMITS, merge, nibPath, nibRadii, paint, rubs, strokePath, tidy } from './touch.js';
 import { grammar } from './grammar.js';
 import { BOOKS, GENRES, genreOf } from './psalms.js';
 import { greek, hebrew } from './reading.js';
@@ -20,7 +20,7 @@ function toast(text) {
 const PENS = { ball: ['볼펜', 1], fountain: ['만년필', 1.2], brush: ['붓펜', 1.8], marker: ['형광펜', 7], text: ['글자 칠', 0], rub: ['지우개', 0] }; // name, width factor
 const WIDTHS = [1.6, 2.3, 3.2, 4.4, 6], THIN = 0.6, THICK = 12; // page units; WIDTHS are the five steps of older strokes, THIN and THICK the ends of the slider
 const INK = ['#14202b', '#c0322b', '#0b5c8a', '#1f7a55', '#7a4a9c', '#b86a00'], PALE = ['#ffd84a', '#8fd0ff', '#ffa9bd', '#a8e08c', '#cdb5ff', '#ffc38a'], MARKS = ['#ffe27a', '#b9e3d0', '#f7c6d2'];
-const prefs = { b: 1, c: 1, top: 0, tool: 'fountain', nibs: {}, backup: 0, own: false, sermon: '', size: {}, ...JSON.parse(localStorage.getItem('bible-notes') || '{}') };
+const prefs = { b: 1, c: 1, top: 0, tool: 'fountain', nibs: {}, backup: 0, own: false, sermon: '', size: {}, pen: 'fountain', mark: 'marker', fast: true, ...JSON.parse(localStorage.getItem('bible-notes') || '{}') };
 if (!PENS[prefs.tool]) prefs.tool = 'fountain';
 for (const k in PENS) { const n = prefs.nibs[k] = { c: 0, w: 1, ...prefs.nibs[k] }; n.z ??= WIDTHS[n.w]; }
 const savePrefs = () => localStorage.setItem('bible-notes', JSON.stringify(prefs));
@@ -48,19 +48,44 @@ async function load(key) {
   if (!notes.has(key)) { const got = await db('readonly', s => s.get(key)); if (!notes.has(key)) notes.set(key, got || []); }
   return notes.get(key);
 }
+// A chapter is saved as a whole. With hundreds of strokes that takes long enough to hold up the next one, so a full
+// chapter waits for a pause in the writing, five seconds at most. Leaving the app saves at once.
+const late = new Map(); // key -> what is still to be saved
+let lateTimer, lateSince = 0;
 function put(key, list) {
   notes.set(key, list);
   list.length ? noted.add(key) : noted.delete(key);
-  db('readwrite', s => list.length ? s.put(list, key) : s.delete(key))
+  if (!late.size) lateSince = Date.now();
+  late.set(key, list);
+  clearTimeout(lateTimer);
+  if (list.length < 200) flush(); else lateTimer = setTimeout(flush, clamp(lateSince + 5000 - Date.now(), 0, 600));
+}
+async function flush() {
+  clearTimeout(lateTimer);
+  const all = [...late];
+  late.clear();
+  if (all.length) await db('readwrite', s => { for (const [key, list] of all) list.length ? s.put(list, key) : s.delete(key); })
     .catch(e => { console.error(e); toast('필기를 저장하지 못했어요. 저장 공간을 확인해 주세요'); });
 }
+let store;
+dbReady.then(d => { store = d; }, () => {});
+function flushNow() { // the page may be gone in a moment: nothing here waits, and commit() lets the browser finish alone
+  if (!late.size || !store) return;
+  try {
+    const tx = store.transaction('notes', 'readwrite'), s = tx.objectStore('notes'), all = [...late];
+    for (const [key, list] of all) list.length ? s.put(list, key) : s.delete(key);
+    tx.commit();
+    tx.oncomplete = () => { for (const [key, list] of all) if (late.get(key) === list) late.delete(key); };
+  } catch (e) { console.error(e); flush(); }
+}
+addEventListener('pagehide', flushNow);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushNow(); });
 const undos = [];
 function change(key, list) {
   undos.push([key, notes.get(key)]);
   if (undos.length > 100) undos.shift();
   put(key, list);
   drawTools();
-  offerUndo();
 }
 
 // ---------- the Bible ----------
@@ -112,6 +137,7 @@ function layout(move) {
   set('--lift', open && !land && !on ? low : 0);
   set('--panel-left', land ? W - PANEL : 0);
   set('--panel-low', low);
+  set('--quick', !land && (on ? !pad.big : open) ? low : 0);
   set('--cover', land && !on && (open || over) ? DESK + all - (W - PANEL) : 0);
   app.style.setProperty('--aside', 1 - (x + 24 * s) / $('drawer').offsetWidth); // the empty left margin goes under the drawer
   $('pan').hidden = !open;
@@ -228,6 +254,54 @@ function shape(e, s) {
   e.setAttribute('style', nib ? `fill:${colour(s)}` : `fill:none;stroke:${colour(s)};stroke-width:${lineWidth(s)};stroke-linecap:round;stroke-linejoin:round`);
   return e;
 }
+// ---------- wet ink ----------
+// While the pen is down its line is drawn on two canvases over the paper and nothing else on the page changes: `dry` only
+// gains the part that is settled, `wet` is wiped and redrawn with the few points at the tip. When the pen lifts, the same
+// line joins the others as a path. prefs.fast lets the browser show the canvases without waiting for the page.
+let dry, wet, dryTimer;
+function wetInk(note) {
+  const host = $(note ? 'nstage' : 'paper'), W = host.clientWidth, H = host.clientHeight, k = devicePixelRatio || 1;
+  if (!dry) {
+    $('wet').replaceChildren(...[0, 1].map(() => document.createElement('canvas')));
+    [dry, wet] = [...$('wet').children].map(c => c.getContext('2d', { desynchronized: prefs.fast }));
+  }
+  if ($('wet').parentNode !== host) host.append($('wet'));
+  for (const g of [dry, wet]) if (g.canvas.width !== Math.round(W * k) || g.canvas.height !== Math.round(H * k)) { g.canvas.width = Math.round(W * k); g.canvas.height = Math.round(H * k); }
+  mop(dry);
+  mop(wet);
+  const S = k * (note ? pad.s : scale()), x = note ? 0 : k * (shift() - view.x), y = -S * (note ? pad.top : prefs.top);
+  for (const g of [dry, wet]) { g.setTransform(S, 0, 0, S, x, y); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = colour(cur); }
+  $('wet').className = cur.t === 'marker' ? 'mark' : '';
+}
+function mop(g) { g.save(); g.resetTransform(); g.clearRect(0, 0, g.canvas.width, g.canvas.height); g.restore(); }
+function stripe(g, p, r, a, b) { // the points a to b of a line, bent the same way as strokePath
+  for (let i = a, n = r.length; i <= b; i++) {
+    const x = p[2 * i], y = p[2 * i + 1];
+    g.lineWidth = 2 * r[i];
+    g.beginPath();
+    i ? g.moveTo((p[2 * i - 2] + x) / 2, (p[2 * i - 1] + y) / 2) : g.moveTo(x, y);
+    i < n - 1 ? g.quadraticCurveTo(x, y, (x + p[2 * i + 2]) / 2, (y + p[2 * i + 3]) / 2) : g.lineTo(x + 0.01, y);
+    g.stroke();
+  }
+}
+const clean = s => tidy(s.p, s.f, 4 / s.S, 1.2 / s.S, s.memo); // screen pixels, whatever the size of the text
+function drawWet() {
+  const { p, f } = clean(cur), w = lineWidth(cur), S = cur.S, n = f.length;
+  const r = cur.t === 'fountain' || cur.t === 'brush' ? nibRadii(p, f, w, cur.t === 'brush') : f.map(() => w / 2);
+  let k = n - 1;
+  for (let far = 0, end = 16 / S + (cur.t === 'brush' ? 2.4 * w : 0); k > 0 && (far < end || k > n - 5); k--) far += Math.hypot(p[2 * k] - p[2 * k - 2], p[2 * k + 1] - p[2 * k - 1]);
+  if (k > cur.k) { stripe(dry, p, r, cur.k, k - 1); cur.k = k; }
+  mop(wet);
+  const [a, z] = [cur.way[0], cur.way.at(-1)], ms = z[2] - a[2]; // the tip runs a little ahead, to where the pen will be when this shows
+  if (ms >= 4) {
+    const dx = (z[0] - a[0]) / ms * 12, dy = (z[1] - a[1]) / ms * 12, cut = Math.min(1, 14 / S / (Math.hypot(dx, dy) || 1));
+    p.push(z[0] + dx * cut, z[1] + dy * cut);
+    r.push(r.at(-1));
+  }
+  stripe(wet, p, r, cur.k, r.length - 1);
+}
+function dryInk() { clearTimeout(dryTimer); dryTimer = setTimeout(() => { if (!cur && dry) { mop(dry); mop(wet); } }, 50); } // once the path is on the page
+
 const inkEls = new WeakMap(); // stroke -> its path
 const addInk = (s, note) => { const e = shape(svg('path'), s); inkEls.set(s, e); $((note ? 'n' : '') + (s.t === 'marker' ? 'gm' : 'gi')).append(e); return e; };
 function drawInk() {
@@ -369,7 +443,8 @@ function onNote(e) {
   if (e.pointerType !== 'touch') {
     if (e.pointerType === 'pen') { penAt = e.timeStamp; stopScroll(); slideNote = null; }
     if (type === 'down' && !cur) { try { $('nstage').setPointerCapture(e.pointerId); } catch {} startPen(e, X, Y, true); }
-    else if (cur?.id === e.pointerId) type === 'move' ? movePen(e, X, Y) : endPen(e, false);
+    else if (cur?.id === e.pointerId) type === 'move' ? cur.raw || movePen(e, X, Y) : endPen(e, false);
+    else if (e.pointerType === 'pen') showQuick();
     return;
   }
   const palm = cur || e.timeStamp - penAt < LIMITS.penGuard || Math.max(e.width, e.height) > filter.opts.maxSize;
@@ -384,6 +459,7 @@ function onNote(e) {
     return;
   }
   if (!q.on && Math.abs(Y - q.y0) <= LIMITS.move) return;
+  if (!q.on) hideQuick();
   q.on = true;
   q.v = 0.7 * (Y - q.y) / Math.max(1, e.timeStamp - q.t) + 0.3 * q.v;
   q.t = e.timeStamp;
@@ -479,17 +555,20 @@ function between(a, b, k) { // verse ranges from one character to another
   return out;
 }
 function startPen(e, X, Y, note = false) { // note: on the sheet of the sermon, not on the text
-  const side = e.button === 2 || e.button === 5; // the S Pen's side button erases
+  const side = e.button === 2 || e.button === 5 || e.buttons & 34; // the S Pen's side button erases
   const t = side ? 'rub' : prefs.tool, { c, w, z } = prefs.nibs[t], key = note ? noteKey() : inkKey();
   if (note && t === 'text') return toast('글자 칠은 본문에서만 돼요. 다른 펜을 골라 주세요');
   if (!notes.has(key) || !note && !notes.has(markKey(prefs.c))) return; // still reading what is there
   cur = { id: e.pointerId, note, t, c, w, z, key, p: [], f: [], X, Y, t0: e.timeStamp, moved: false, old: notes.get(key), n: e.target.closest?.('.n') };
   if (t === 'text') cur.from = charAt(...toPage(X, Y), X);
   if (t === 'rub') cur.marks = new Map();
+  Object.assign(cur, { S: note ? pad.s : scale(), k: 0, way: [], memo: { d: [0], i: 0, p: [], f: [] }, box: $(note ? 'nstage' : 'stage').getBoundingClientRect() });
+  if (t !== 'text') wetInk(note);
+  showQuick();
   movePen(e, X, Y);
 }
 function movePen(e, X, Y) {
-  const o = $(cur.note ? 'nstage' : 'stage').getBoundingClientRect(), S = cur.note ? pad.s : scale(), more = e.type === 'pointermove' && e.getCoalescedEvents?.() || [];
+  const o = cur.box, S = cur.S, more = e.type !== 'pointerdown' && e.getCoalescedEvents?.() || [];
   if (Math.hypot(X - cur.X, Y - cur.Y) > LIMITS.move) cur.moved = true;
   if (cur.t === 'text') {
     if (!cur.moved) return;
@@ -499,13 +578,27 @@ function movePen(e, X, Y) {
   for (const q of more.length ? more : [e]) {
     const [x, y] = (cur.note ? toNote : toPage)(q.clientX - o.left, q.clientY - o.top);
     if (cur.t === 'rub') rub(x, y, q.clientX - o.left);
-    else if (!cur.p.length || Math.hypot(x - cur.p.at(-2), y - cur.p.at(-1)) * S >= 1) {
-      cur.p.push(+x.toFixed(1), +y.toFixed(1));
-      cur.f.push(+(e.pointerType === 'pen' ? q.pressure || cur.f.at(-1) || 0.3 : 0.4).toFixed(2));
+    else if (!cur.p.length || Math.hypot(x - cur.p.at(-2), y - cur.p.at(-1)) * S >= 0.4) {
+      cur.p.push(x, y);
+      cur.f.push(e.pointerType === 'pen' ? q.pressure || cur.f.at(-1) || 0.3 : 0.4);
+      cur.way.push([x, y, q.timeStamp]);
+      if (cur.way.length > 5) cur.way.shift();
     }
   }
-  if (cur.t !== 'rub') cur.el ? shape(cur.el, cur) : cur.el = addInk(cur, cur.note);
+  if (cur.t !== 'rub') return drawWet();
+  mop(wet); // the size of the eraser
+  wet.lineWidth = 1 / S;
+  wet.strokeStyle = '#665850';
+  wet.beginPath();
+  wet.arc(...cur.at, 9, 0, 7);
+  wet.stroke();
 }
+// Pen positions as they come in, before the browser lines them up with its next frame. Only ink needs that.
+if ('onpointerrawupdate' in window) for (const id of ['stage', 'nstage']) $(id).addEventListener('pointerrawupdate', e => {
+  if (cur?.id !== e.pointerId || cur.t === 'rub' || cur.t === 'text') return;
+  cur.raw = true; // the pointermove that follows brings the same points again
+  movePen(e, e.clientX - cur.box.left, e.clientY - cur.box.top);
+});
 function rub(x, y, X) {
   const [px, py] = cur.at || [x, y], n = Math.ceil(Math.hypot(x - px, y - py) / 8) || 1; // a fast pen skips; rub the whole way
   cur.at = [x, y];
@@ -522,7 +615,7 @@ function rub(x, y, X) {
   drawMarks();
 }
 function endPen(e, tap) {
-  const { t, c, w, z, p, f, n, el, old, key, marks, sel, note } = cur;
+  const { t, c, w, z, n, old, key, marks, sel, note } = cur, { p, f } = clean(cur);
   const words = n && tap;
   cur = null;
   if (t === 'rub') {
@@ -536,22 +629,47 @@ function endPen(e, tap) {
       change(markKey(ch), list);
     }
     drawMarks();
-  } else if (words) el.remove();
-  else { const s = { t, c, w, z, p, f }; inkEls.set(s, el); change(key, [...old, s]); }
+  } else if (!words) { const s = { t, c, w, z, p, f }; addInk(s, note); change(key, [...old, s]); }
+  dryInk();
   if (note) { measureNote(); placeNote(); } else measureInk();
   if (words) openWords(prefs.b, +n.dataset.c, +n.dataset.v).catch(failed);
 }
-// After writing, undo is within reach for four seconds. It always stays in the row at the top too.
-let undoTimer;
-function offerUndo() {
-  $('undo').hidden = !undos.length;
-  clearTimeout(undoTimer);
-  undoTimer = setTimeout(() => { $('undo').hidden = true; }, 4000);
+// The few tools that change all the time. They come when the pen is near the paper and go when a finger scrolls or the pen
+// has been away for eight seconds. A second tap on the pen or the highlighter opens its colours and width.
+let quickTimer;
+function showQuick() {
+  $('quick').hidden = false;
+  clearTimeout(quickTimer);
+  quickTimer = setTimeout(hideQuick, 8000);
 }
+function hideQuick() { clearTimeout(quickTimer); $('quick').hidden = true; }
+function drawQuick() {
+  const t = prefs.tool;
+  for (const [k, use, label] of [['pen', prefs.pen, PENS[prefs.pen][0]], ['mark', prefs.mark, PENS[prefs.mark][0]], ['rub', 'rub', '지우개']]) {
+    const el = $('quick').querySelector(`[data-q=${k}]`), html = icon(use) + label;
+    if (el.now !== html) el.innerHTML = el.now = html;
+    el.setAttribute('aria-pressed', t === use);
+  }
+  $('undo').disabled = !undos.length;
+}
+function choose(t) {
+  prefs.tool = t;
+  if (t === 'marker' || t === 'text') prefs.mark = t; else if (t !== 'rub') prefs.pen = t;
+}
+$('quick').onclick = e => {
+  const d = e.target.closest('button');
+  if (!d || cur || e.pointerType === 'touch' && e.timeStamp - penAt < 300) return; // not a hand resting there while writing
+  showQuick();
+  if (d.id === 'undo') return undo();
+  const t = { pen: prefs.pen, mark: prefs.mark, rub: 'rub' }[d.dataset.q];
+  if (t === prefs.tool && t !== 'rub') return showBar(bar === 'pens' ? '' : 'pens');
+  choose(t);
+  savePrefs();
+  drawTools();
+};
 function undo() {
   const last = undos.pop();
   if (!last) return;
-  offerUndo();
   const [key, list] = last, [, b, n] = key.split('/');
   put(key, list);
   if (key[0] === 'n') return drawNote(), drawTools();
@@ -584,7 +702,7 @@ function drawTools() {
   $('pen').innerHTML = icon(t) + '펜';
   $('pen').setAttribute('aria-label', `필기 도구 열기, 지금 ${PENS[t][0]}`);
   $('undoKey').disabled = !undos.length;
-  if (!undos.length) $('undo').hidden = true;
+  drawQuick();
 }
 // The slider is finer at the thin end, where a small change shows more.
 const toSlide = z => Math.round(100 * Math.log(z / THIN) / Math.log(THICK / THIN)), toWidth = v => +(THIN * (THICK / THIN) ** (v / 100)).toFixed(2);
@@ -599,6 +717,7 @@ $('tools').oninput = e => {
   drawSample();
   $('tools').querySelector('[aria-pressed=true] svg').outerHTML = icon(prefs.tool);
   $('pen').innerHTML = icon(prefs.tool) + '펜';
+  drawQuick();
   savePrefs();
 };
 // The row at the top stays out of sight. Pulling the page down anywhere brings it out, pushing it up puts it away, and it leaves as soon as the page is touched.
@@ -613,7 +732,6 @@ function showBar(what) {
 $('grip').onclick = () => showBar('main');
 $('pen').onclick = () => showBar('pens');
 $('undoKey').onclick = undo;
-$('undo').onclick = e => { if (!cur && !(e.pointerType === 'touch' && e.timeStamp - penAt < 300)) undo(); }; // not a hand resting there while writing
 $('place').onclick = () => slide(!drawerOpen);
 $('find').onclick = () => { openOver('find'); $('word').focus(); };
 $('menu').onclick = () => openOver('menu');
@@ -621,7 +739,7 @@ $('tools').onclick = e => {
   const d = e.target.closest('button')?.dataset;
   if (!d) return;
   if ('shut' in d) return showBar('');
-  if (d.t) prefs.tool = d.t;
+  if (d.t) choose(d.t);
   else if (d.c) prefs.nibs[prefs.tool].c = +d.c;
   savePrefs();
   drawTools();
@@ -716,6 +834,7 @@ function onFingers(e, type, X, Y) {
         return;
       }
       drag.on = true;
+      hideQuick();
     }
     const ms = Math.max(1, e.timeStamp - drag.t);
     drag.v = 0.7 * dy / ms + 0.3 * drag.v;
@@ -751,7 +870,8 @@ function onPointer(e) {
   const r = filter.handle({ type, id: e.pointerId, kind: e.pointerType, x: X, y: Y, size: Math.max(e.width, e.height), t: e.timeStamp });
   if (pen) {
     if (type === 'down' && !cur) { try { $('stage').setPointerCapture(e.pointerId); } catch {} startPen(e, X, Y); }
-    else if (cur?.id === e.pointerId) type === 'move' ? movePen(e, X, Y) : endPen(e, r?.tap);
+    else if (cur?.id === e.pointerId) type === 'move' ? cur.raw || movePen(e, X, Y) : endPen(e, r?.tap);
+    else if (e.pointerType === 'pen') showQuick(); // hovering
     return;
   }
   onFingers(e, type, X, Y);
@@ -854,7 +974,8 @@ function drawOver() {
       <div class="row">${own ? `<button data-swap>${books === own ? '개역한글로' : OWN + '으로'} 보기</button>` : ''}<button data-text>${own ? '다른 파일 불러오기' : OWN + ' 파일 불러오기'}</button></div>
       <h3>백업</h3><p>필기와 색칠은 이 탭에만 저장돼요. 앱이나 Chrome 데이터를 지우면 함께 사라지니 가끔 파일로 남겨 주세요.</p>
       <div class="row"><button data-save ${n ? '' : 'disabled'}>백업 파일 만들기</button><button data-load>백업 가져오기</button></div><p class="quiet">마지막 백업: ${last}. 가져오기는 지금 필기에 더하기만 하고 지우지 않아요.${own ? ` 백업 파일에는 ${OWN} 본문도 들어 있으니 다른 사람에게 보내지 마세요.` : ''}</p>
-      <h3>쓰는 법</h3><p>종이를 아래로 밀거나 위에 있는 짧은 선을 누르면 책 고르기, 찾기, 펜, 메뉴가 나와요. 위로 밀거나 쓰기 시작하면 다시 들어가요. 펜으로 쓰고 나면 왼쪽 아래에 되돌리기가 잠깐 나와요.</p><p>손가락으로 위아래로 밀면 스크롤, 본문 위에서 옆으로 밀면 앞뒤 장으로 가요. 갈 장의 이름이 진해졌을 때 떼면 넘어가고, 되돌아오면 취소돼요. 왼쪽 끝에서 오른쪽으로 밀면 책, 장, 절을 골라요. 두 손가락으로 벌리면 글자가 커지고, 모으면 작아지면서 필기 여백이 넓어져요. 절 번호를 누르면 원어가 열려요.</p><p>종이 옆의 <b>색인 탭</b>으로 내 연구와 설교 필기를 오가요. 같은 본문이라도 설교마다 새 종이에 따로 저장돼요.</p>
+      <h3>펜</h3><p>펜 선이 깜박이거나 쓰는 동안 안 보이면 빠른 펜을 꺼 주세요.</p><div class="row"><button data-fast>빠른 펜 ${prefs.fast ? '끄기' : '켜기'}</button></div>
+      <h3>쓰는 법</h3><p>종이를 아래로 밀거나 위에 있는 짧은 선을 누르면 책 고르기, 찾기, 펜, 메뉴가 나와요. 위로 밀거나 쓰기 시작하면 다시 들어가요. 펜을 종이에 가까이 대면 왼쪽 아래에 펜, 형광펜, 지우개, 되돌리기가 나와요. 지금 쓰는 펜을 한 번 더 누르면 색과 굵기를 고를 수 있어요. S펜 옆 버튼을 누른 채 문지르면 지우개가 돼요.</p><p>손가락으로 위아래로 밀면 스크롤, 본문 위에서 옆으로 밀면 앞뒤 장으로 가요. 갈 장의 이름이 진해졌을 때 떼면 넘어가고, 되돌아오면 취소돼요. 왼쪽 끝에서 오른쪽으로 밀면 책, 장, 절을 골라요. 두 손가락으로 벌리면 글자가 커지고, 모으면 작아지면서 필기 여백이 넓어져요. 절 번호를 누르면 원어가 열려요.</p><p>종이 옆의 <b>색인 탭</b>으로 내 연구와 설교 필기를 오가요. 같은 본문이라도 설교마다 새 종이에 따로 저장돼요.</p>
       <h3>자료</h3><p class="quiet">본문: 성경전서 개역한글판 (대한성서공회, 1961). 시편 표제는 한글 본문에 들어 있지 않아 원어 칸에서만 보여요.<br>
       히브리어: Westminster Leningrad Codex, 문법 표시는 Open Scriptures Hebrew Bible (CC BY 4.0).<br>헬라어: Robinson-Pierpont 비잔틴 본문 (2018). 개역한글이 따른 본문과 다른 곳이 있어요.<br>
       사전: Strong's Dictionaries, Open Scriptures (CC BY-SA). <br>‘이 절에서’의 영어 뜻: <a href="https://www.stepbible.org" target="_blank" rel="noopener">STEPBible.org</a>, Tyndale House Cambridge (CC BY 4.0). 이 앱의 단어에 맞추고 기호를 정리했어요.<br>한국어 뜻은 AI가 그 영어 뜻과 사전을 옮긴 것이라 틀릴 수 있어요. 한글 발음은 규칙으로 만든 신학교식 읽기예요(히브리어는 ב를 늘 ㅂ으로, 헬라어는 에라스무스식). 실제 발음과 조금 다르고, 드물게 틀릴 수 있어요. 같은 조건(CC BY-SA)으로 나눠요.<br>절 맞춤: Copenhagen Alliance (CC BY-SA 4.0). 모음: crizin/bible-db.<br>글꼴: IBM Plex Sans KR, Noto Serif (SIL OFL 1.1).</p></div>`;
@@ -921,6 +1042,7 @@ async function keepSermon() {
 }
 async function dropSermon(r) {
   if (!confirm(`${dateText(r.date)} ${passage(r)} 설교와 그 필기를 모두 지울까요? 되돌릴 수 없어요.`)) return;
+  await flush();
   const tx = (await dbReady).transaction(['sermons', 'notes'], 'readwrite'), gone = [...noted].filter(k => k.endsWith('/' + r.id));
   tx.objectStore('sermons').delete(r.id);
   for (const k of gone) tx.objectStore('notes').delete(k);
@@ -1074,6 +1196,7 @@ async function openOrigin(k) {
 $('over').onclick = e => {
   const d = e.target.closest('button')?.dataset;
   if (!d) return;
+  if ('fast' in d) { prefs.fast = !prefs.fast; dry = null; savePrefs(); return drawOver(); }
   if ('new' in d) return editSermon();
   if ('list' in d) { hereOnly = false; return openOver('sermons'); }
   if ('psalms' in d) { genre = ''; return openOver('psalms'); }
@@ -1096,6 +1219,7 @@ $('over').onclick = e => {
   if ('keep' in d) keepText().catch(err => { console.error(err); toast('본문을 저장하지 못했어요. 저장 공간을 확인해 주세요'); });
 };
 async function save() {
+  await flush();
   const [keys, values] = await Promise.all([db('readonly', s => s.getAllKeys()), db('readonly', s => s.getAll())]);
   const day = new Date().toLocaleDateString('sv'), a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'bible-notes', layout: layoutVersion, own: own?.map(k => ({ ch: k.ch, p: k.p })), sermons, notes: Object.fromEntries(keys.map((k, i) => [k, values[i]])) })], { type: 'application/json' }));
@@ -1127,6 +1251,7 @@ $('file').onchange = async () => {
   $('file').value = '';
   if (!file) return;
   try {
+    await flush();
     const d = JSON.parse(await file.text()), came = d.sermons || [];
     if (d.app !== 'bible-notes' || d.layout !== layoutVersion || d.own && !sound(d.own, krv) || !Array.isArray(came) || !came.every(r => soundSermon(r, krv))
       || !Object.entries(d.notes).every(([k, l]) => shaped(k, l))) return toast('이 앱의 백업 파일이 아니거나 파일이 손상됐어요');

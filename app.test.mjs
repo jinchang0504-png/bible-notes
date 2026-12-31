@@ -6,7 +6,7 @@ import { genreOf } from './psalms.js';
 import { greek, hebrew } from './reading.js';
 import { decode, parse, regrid, rowsOf, sheets, sound } from './bible.js';
 import { kindFor, newest, newId, sameText, sound as soundSermon } from './sermons.js';
-import { createTouchFilter, merge, nibPath, nibRadii, paint, rubs } from './touch.js';
+import { createTouchFilter, merge, nibPath, nibRadii, paint, rubs, tidy } from './touch.js';
 
 const codes = { HNcmpc: '명사 남성 복수 연계형', 'HR/Ncfsc': '전치사 + 명사 여성 단수 연계형', HVqp3ms: '동사 칼 완료 3인칭 남성 단수', 'HC/Vqw3ms': '접속사 + 동사 칼 연속 미완료 3인칭 남성 단수',
   HVqrmsa: '동사 칼 분사 남성 단수', 'HR/Sp3ms': '전치사 + 접미 대명사 3인칭 남성 단수', HTo: '목적어 표시', HNp: '고유명사', HAcfsa: '기수 여성 단수', AVqp3ms: '동사 페알 완료 3인칭 남성 단수',
@@ -33,6 +33,17 @@ const p = [0, 0, 20, 0, 40, 0, 60, 0], light = nibRadii(p, [.2, .2, .2, .2], 4, 
 assert.ok(hard[2] > light[2] * 1.5);
 assert.match(nibPath(p, hard), /^M[^N]+z$/);
 assert.ok(rubs(p, 30, 3, 5) && !rubs(p, 30, 30, 5));
+
+// A shaky line gets smooth, keeps its ends, and what is settled stays when the pen goes on.
+const jag = Array.from({ length: 200 }, (_, i) => [i * 0.7, i % 2 ? 0.6 : -0.6]).flat(), push = Array.from({ length: 200 }, (_, i) => 0.4 + (i % 2) * 0.2);
+const smooth = tidy(jag, push, 4, 1.2), part = tidy(jag.slice(0, 300), push.slice(0, 150), 4, 1.2);
+assert.deepEqual([smooth.p.slice(0, 2), smooth.p.slice(-2)], [[0, -0.6], [139.3, 0.6]]);
+for (let i = 5; i < smooth.f.length - 5; i++) assert.ok(Math.abs(smooth.p[2 * i + 1]) < 0.12 && Math.abs(smooth.f[i] - 0.5) < 0.02);
+assert.deepEqual(part.p.slice(0, 100), smooth.p.slice(0, 100));
+const memo = { d: [0], i: 0, p: [], f: [] };
+for (let n = 1; n <= 200; n++) assert.deepEqual(tidy(jag.slice(0, 2 * n), push.slice(0, n), 4, 1.2, memo), tidy(jag.slice(0, 2 * n), push.slice(0, n), 4, 1.2), 'the same worked out bit by bit');
+assert.deepEqual(tidy([5, 6], [0.3], 4, 1), { p: [5, 6], f: [0.3] });
+assert.ok(tidy([5, 6, 5, 6, 5, 6], [0.3, 0.3, 0.3], 4, 1).p.every(v => v > 4));
 
 const f = createTouchFilter(), at = (type, id, kind, x, y, size, t) => f.handle({ type, id, kind, x, y, size, t });
 at('down', 1, 'touch', 600, 300, 20, 0);

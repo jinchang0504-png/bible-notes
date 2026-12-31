@@ -61,6 +61,39 @@ export function strokePath(p) {
   for (let k = 2; k < p.length - 2; k += 2) d += `Q${p[k]} ${p[k + 1]} ${(p[k] + p[k + 2]) / 2} ${(p[k + 1] + p[k + 3]) / 2}`;
   return d + `L${p.at(-2)} ${p.at(-1)}`;
 }
+// Takes the shake out of a new stroke before it is kept: every point becomes the average of its neighbours up to `reach`
+// away along the line (up to three times that for a fast pen), the pressure always that of three times as far. Near the ends the window shrinks, so a stroke starts and
+// stops where the pen did, and a point that far from the end no longer changes while the pen goes on. Points closer
+// together than `gap` are dropped. Strokes already saved are never passed through here.
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+// Pass the same `memo` while a stroke grows and only its end is worked out again.
+export function tidy(p, f, reach, gap, memo = { d: [0], i: 0, p: [], f: [] }) {
+  const n = f.length, d = memo.d, out = { p: [...memo.p], f: [...memo.f] };
+  for (let i = d.length; i < n; i++) d.push(d[i - 1] + Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1]));
+  const mean = (i, far, at) => {
+    const R = Math.min(far, d[i], d[n - 1] - d[i]);
+    if (!(R > 0)) return at(i);
+    let sum = 0, all = 0;
+    const add = j => { const w = (1 - ((d[j] - d[i]) / R) ** 2) * (d[Math.min(n - 1, j + 1)] - d[Math.max(0, j - 1)]); sum += w * at(j); all += w; };
+    add(i);
+    for (let j = i - 1; j >= 0 && d[i] - d[j] < R; j--) add(j);
+    for (let j = i + 1; j < n && d[j] - d[i] < R; j++) add(j);
+    return all ? sum / all : at(i);
+  };
+  for (let i = memo.i; i < n; i++) {
+    const wide = clamp(1.5 * Math.min(d[i] - d[Math.max(0, i - 2)], d[Math.min(n - 1, i + 2)] - d[i]), reach, 3 * reach); // a fast pen leaves its points further apart
+    const x = mean(i, wide, j => p[2 * j]), y = mean(i, wide, j => p[2 * j + 1]);
+    if (!i || i === n - 1 || Math.hypot(x - out.p.at(-2), y - out.p.at(-1)) >= gap) {
+      out.p.push(+x.toFixed(2), +y.toFixed(2));
+      out.f.push(+mean(i, 3 * reach, j => f[j]).toFixed(3));
+    }
+    if (memo.i === i && i < n - 3 && d[n - 1] - d[i] > 3 * reach) { // settled
+      memo.i++;
+      if (out.f.length > memo.f.length) { memo.p.push(...out.p.slice(-2)); memo.f.push(out.f.at(-1)); }
+    }
+  }
+  return out;
+}
 // Pens whose line follows the pressure: the half width at every point. force: 0 to 1 for each point.
 export function nibRadii(p, force, w, brush) {
   const [least, gain] = brush ? [0.1, 2.2] : [0.45, 1.2];
@@ -76,7 +109,7 @@ export function nibRadii(p, force, w, brush) {
 }
 // Outline of a stroke with a half width of its own at every point, to be filled.
 export function nibPath(p, r) {
-  const n = r.length, f = v => +v.toFixed(1), left = [], right = [];
+  const n = r.length, f = v => +v.toFixed(2), left = [], right = [];
   const round = i => `M${f(p[2 * i] - r[i])} ${f(p[2 * i + 1])}a${f(r[i])} ${f(r[i])} 0 1 0 ${f(2 * r[i])} 0a${f(r[i])} ${f(r[i])} 0 1 0 ${f(-2 * r[i])} 0z`;
   if (n === 1) return round(0);
   let d = round(0) + round(n - 1);

@@ -186,12 +186,15 @@ function drawInk() {
   for (const s of notes.get(inkKey()) || []) addInk(s);
 }
 
-function turn(d) { // to the next or previous chapter
-  let { b, c } = prefs;
-  c += d;
-  if (c < 1) { if (b === 1) return; b--; c = books[b - 1].q.length; }
-  if (c > books[b - 1].q.length) { if (b === 66) return toast('마지막 장이에요'); b++; c = 1; }
-  Object.assign(prefs, { b, c, top: 0 });
+function beside(d) { // the next or previous chapter, null at either end of the Bible
+  const b = prefs.b, c = prefs.c + d;
+  if (c < 1) return b === 1 ? null : { b: b - 1, c: books[b - 2].q.length };
+  return c <= books[b - 1].q.length ? { b, c } : b === 66 ? null : { b: b + 1, c: 1 };
+}
+function turn(d) {
+  const to = beside(d);
+  if (!to) return toast(d > 0 ? '마지막 장이에요' : '첫 장이에요');
+  Object.assign(prefs, to, { top: 0 });
   stopScroll();
   away = null;
   showBack();
@@ -424,8 +427,18 @@ function pull(dx, dy) { // moves the page by screen pixels
   place();
   return prefs.top !== was;
 }
-// Sideways strokes: from the empty strip at the left edge they pull out the drawer, over the text they change the chapter.
-const atEdge = X => X < Math.max(48, view.x + 20 * view.s), onText = X => !atEdge(X) && X < view.x + 660 * view.s;
+// Sideways strokes: from the left edge they pull out the drawer, over the text (and a little around it) they change the
+// chapter. The strip between the two does nothing, so that one is never taken for the other.
+const EDGE = 64, GAP = 24, FAR = 60; // CSS px; FAR: how far a stroke has to go to change the chapter
+const atEdge = X => X < EDGE, onText = X => X > Math.max(EDGE + GAP, view.x - 40) && X < view.x + 660 * view.s;
+let leaf = null; // where the finger was when it began to leaf through the chapters
+function showLeaf(dx) { // names the chapter that letting go would open
+  const to = dx && beside(dx < 0 ? 1 : -1);
+  $('leaf').hidden = !to;
+  if (!to) return;
+  $('leaf').textContent = dx < 0 ? `${name(to.b, to.c)} ›` : `‹ ${name(to.b, to.c)}`;
+  $('leaf').className = Math.abs(dx) >= FAR ? 'on' : '';
+}
 function onFingers(e, type, X, Y) {
   const palm = e.timeStamp - penAt < LIMITS.penGuard || Math.max(e.width, e.height) > filter.opts.maxSize;
   if (type === 'down') {
@@ -439,6 +452,15 @@ function onFingers(e, type, X, Y) {
   if (!tip) return;
   tip.palm ||= palm;
   if (tip.palm || cur) drag = null;
+  if (leaf !== null) {
+    const dx = X - leaf;
+    if (type === 'move' && !tip.palm) return showLeaf(dx);
+    tips.delete(e.pointerId);
+    leaf = null;
+    showLeaf(0);
+    if (type === 'up' && !tip.palm && Math.abs(dx) >= FAR) turn(dx < 0 ? 1 : -1);
+    return;
+  }
   if (pulling !== null) {
     const out = clamp(e.clientX - pulling, 0, $('drawer').offsetWidth);
     if (type === 'move' && !tip.palm) push(out, true);
@@ -467,6 +489,7 @@ function onFingers(e, type, X, Y) {
       if (ax > ay && !near) {
         drag = null;
         if (X > tip.x0 && atEdge(tip.x0)) { pinched = true; pulling = e.clientX; drawNib(false); readyDrawer(); }
+        else if (onText(tip.x0) && tips.size === 1) { pinched = true; leaf = tip.x0; showLeaf(X - leaf); }
         return;
       }
       drag.on = true;
@@ -507,7 +530,6 @@ function onPointer(e) {
     return;
   }
   onFingers(e, type, X, Y);
-  if (!pinched && !near && r && onText(r.x) && (r?.swipe === 'left' || r?.swipe === 'right')) return turn(r.swipe === 'left' ? 1 : -1);
   if (!r?.tap || pinched) return;
   const n = document.elementsFromPoint(e.clientX, e.clientY).find(q => q.classList.contains('n'));
   if (n) openWords(prefs.b, +n.dataset.c, +n.dataset.v).catch(failed);
@@ -572,7 +594,7 @@ function drawOver() {
       <div class="row">${own ? `<button data-swap>${books === own ? '개역한글로' : OWN + '으로'} 보기</button>` : ''}<button data-text>${own ? '다른 파일 불러오기' : OWN + ' 파일 불러오기'}</button></div>
       <h3>백업</h3><p>필기와 색칠은 이 탭에만 저장돼요. 앱이나 Chrome 데이터를 지우면 함께 사라지니 가끔 파일로 남겨 주세요.</p>
       <div class="row"><button data-save ${n ? '' : 'disabled'}>백업 파일 만들기</button><button data-load>백업 가져오기</button></div><p class="quiet">마지막 백업: ${last}. 가져오기는 지금 필기에 더하기만 하고 지우지 않아요.${own ? ` 백업 파일에는 ${OWN} 본문도 들어 있으니 다른 사람에게 보내지 마세요.` : ''}</p>
-      <h3>쓰는 법</h3><p>펜은 쓰고, 손가락으로 위아래로 밀면 스크롤, 본문 위에서 옆으로 밀면 앞뒤 장으로 가요. 왼쪽 끝에서 오른쪽으로 밀거나 끝에 있는 회색 손잡이를 누르면 책, 장, 절, 찾기, 메뉴가 나와요. 키보드는 화살표로 움직여요. 절 번호를 누르면 원어가 열려요. 두 손가락으로 벌리면 커져요. 고른 펜을 한 번 더 누르면 굵기를 바꿀 수 있어요.</p>
+      <h3>쓰는 법</h3><p>펜은 쓰고, 손가락으로 위아래로 밀면 스크롤, 본문 위에서 옆으로 밀면 앞뒤 장으로 가요. 갈 장의 이름이 진해졌을 때 떼면 넘어가고, 되돌아오면 취소돼요. 왼쪽 끝에서 오른쪽으로 밀거나 끝에 있는 회색 손잡이를 누르면 책, 장, 절, 찾기, 메뉴가 나와요. 키보드는 화살표로 움직여요. 절 번호를 누르면 원어가 열려요. 두 손가락으로 벌리면 커져요. 고른 펜을 한 번 더 누르면 굵기를 바꿀 수 있어요.</p>
       <h3>자료</h3><p class="quiet">본문: 성경전서 개역한글판 (대한성서공회, 1961). 시편 표제는 한글 본문에 들어 있지 않아 원어 칸에서만 보여요.<br>
       히브리어: Westminster Leningrad Codex, 문법 표시는 Open Scriptures Hebrew Bible (CC BY 4.0).<br>헬라어: Robinson-Pierpont 비잔틴 본문 (2018). 개역한글이 따른 본문과 다른 곳이 있어요.<br>
       사전: Strong's Dictionaries, Open Scriptures (CC BY-SA). 짧은 한국어 뜻은 AI 번역이라 틀릴 수 있어요. 같은 조건(CC BY-SA)으로 나눠요.<br>절 맞춤: Copenhagen Alliance (CC BY-SA 4.0). 모음: crizin/bible-db.<br>글꼴: IBM Plex Sans KR, Noto Serif (SIL OFL 1.1).</p></div>`;

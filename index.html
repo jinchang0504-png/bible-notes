@@ -32,15 +32,15 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .ln.here::before{content:'';position:absolute;left:-52px;width:592px;top:0;bottom:0;background:var(--soft);z-index:-1}
 .hd{position:absolute;left:84px;height:92px;line-height:92px;font-size:28px;font-weight:600;white-space:pre;margin:0}
 .n{position:absolute;left:36px;width:46px;height:46px;font-size:18px;font-weight:600;color:var(--mark);z-index:3;border-radius:8px}
-#page.wide .n{left:591px;width:34px;padding:0;transform:scale(.33);transform-origin:100% 50%}
+#page.wide .ln{visibility:hidden}#page.wide .n{left:591px;width:34px;padding:0;transform:scale(var(--small));transform-origin:100% 50%}
 .k1,.k2,.k3{padding:5px 0;border-radius:3px}.k1{background:var(--k1)}.k2{background:var(--k2)}.k3{background:var(--k3)}
-#edge{position:absolute;left:626px;top:46px;bottom:46px;width:1px;background:var(--line)}.preach #edge{display:none}
+#edge{position:absolute;left:626px;top:46px;bottom:-9999px;width:1px;background:var(--line)}.preach #edge{display:none}
 #page svg,#npage svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 #gm,#ngm{mix-blend-mode:multiply;opacity:.55}
 #bar,#nbar{position:absolute;right:3px;width:5px;border-radius:3px;background:var(--quiet);opacity:.45;pointer-events:none;z-index:3}
-#at{position:absolute;right:112px;top:8px;z-index:3;font-size:14px;line-height:20px;color:var(--quiet);pointer-events:none}.preach #at{right:16px}
+#at{position:absolute;right:calc(var(--cover,0px) + 112px);top:8px;z-index:3;font-size:14px;line-height:20px;color:var(--quiet);pointer-events:none}.preach #at{right:16px}
 .big,#fitBtn,#back,#undo{position:absolute;z-index:4;height:48px;padding:0 16px;border-radius:8px;background:var(--panel);color:var(--mark);font:400 20px var(--hand);white-space:nowrap}
-.big{right:8px;top:8px}#fitBtn{right:8px;top:64px;background:var(--dark);color:var(--cream)}#back{right:16px;bottom:calc(var(--lift,0px) + 16px);box-shadow:0 0 0 1px var(--line);font:600 16px Plex}
+.big{right:calc(var(--cover,0px) + 8px);top:8px}#fitBtn{right:50%;translate:50% 0;top:80px;font:600 16px Plex;background:var(--dark);color:var(--cream)}#back{right:calc(var(--cover,0px) + 16px);bottom:calc(var(--lift,0px) + 16px);box-shadow:0 0 0 1px var(--line);font:600 16px Plex}
 #leaf{position:absolute;left:50%;top:16px;transform:translateX(-50%);z-index:4;padding:0 16px;height:48px;line-height:48px;border-radius:8px;background:var(--panel);box-shadow:0 0 0 1px var(--line);color:var(--quiet);pointer-events:none;white-space:nowrap}#leaf.on{background:var(--mark);color:#fff;font-weight:600}
 
 /* The index tabs. The chosen one is cut from the same paper as the page. Fill and outline are crayon; the words are not bent. */
@@ -65,13 +65,19 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .key{height:48px;padding:0 12px;display:flex;align-items:center;justify-content:center;gap:8px;border-radius:8px;font-size:20px;white-space:nowrap;flex:none}
 .key>svg{flex:none;width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #place{font-size:26px}#lamb{height:56px;margin:4px auto 0}.port #lamb{display:none}.gap{margin-left:auto}
-#pen svg,.tool svg,#inks svg{width:44px;height:24px;border-radius:6px;background:var(--paper);color:var(--ink);stroke:none;fill:revert-layer}
+#pen svg,.tool svg{width:44px;height:24px;border-radius:6px;background:var(--paper);color:var(--ink);stroke:none;fill:revert-layer}
 .tool{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:56px;height:56px;border-radius:8px;font-size:16px;line-height:20px;flex:none}
 .tool[aria-pressed=true]{background:var(--paper);color:var(--ink)}
-#inks{display:flex;flex:none;width:240px;margin:0 auto}
-#inks button{flex:none;width:40px;height:48px;display:grid;place-items:center}#inks [data-n]{width:48px}
+#inks{display:flex;flex:none;width:240px;margin:0 8px}
+#inks button{flex:none;width:40px;height:48px;display:grid;place-items:center}
 #inks i{width:24px;height:24px;border-radius:50%;background:var(--c);box-shadow:0 0 0 2px #fff}#inks [data-c][aria-pressed=true] i{box-shadow:0 0 0 3px var(--c),0 0 0 6px #fff}
-#inks [data-n][aria-pressed=true] svg{box-shadow:0 0 0 3px var(--ochre)}
+#thick{flex:1;min-width:0;height:48px;display:flex;align-items:center;gap:16px;font-size:20px;white-space:nowrap}
+#nib{flex:1;min-width:0;height:48px;margin:0;appearance:none;background:none;touch-action:none;cursor:pointer}
+#nib::-webkit-slider-runnable-track{height:16px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 16' preserveAspectRatio='none'%3E%3Cpath d='M0 7 100 0v16L0 9z' fill='%23fbeed8'/%3E%3C/svg%3E") 0 0/100% 100%}
+#nib::-webkit-slider-thumb{appearance:none;width:32px;height:32px;margin-top:-8px;border-radius:50%;background:var(--ochre);border:3px solid var(--dark)}
+#sample{flex:none;width:72px;height:48px;border-radius:8px;background:var(--paper);overflow:hidden}#sample svg{display:block;width:72px;height:48px}
+#tools .key{margin-left:auto}
+.port #top.pens{height:128px}.port #tools{flex-wrap:wrap;gap:0 8px;align-content:center;bottom:auto;height:128px}.port #thick{order:9;flex:1 0 100%}
 #undo{left:16px;bottom:16px;z-index:6;display:flex;align-items:center;gap:8px;box-shadow:0 0 0 1px var(--line),0 2px 8px #0003;color:var(--ink)}#undo svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 
 /* The sheet of a sermon */

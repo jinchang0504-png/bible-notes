@@ -1,6 +1,7 @@
 import { createTouchFilter, FINGER_SIZE, LIMITS, merge, nibPath, nibRadii, paint, rubs, strokePath, zone } from './touch.js';
 import { grammar } from './grammar.js';
 import { BOOKS, GENRES, genreOf } from './psalms.js';
+import { decode, paginate, parse, sound } from './bible.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -17,21 +18,22 @@ function toast(text) {
 const PENS = { ball: ['볼펜', 1], fountain: ['만년필', 1.2], brush: ['붓펜', 1.8], marker: ['형광펜', 7], text: ['글자 칠', 0], rub: ['지우개', 0] }; // name, width factor
 const WIDTHS = [1.6, 2.3, 3.2, 4.4, 6]; // page units
 const INK = ['#14202b', '#c0322b', '#0b5c8a', '#1f7a55', '#7a4a9c', '#b86a00'], PALE = ['#ffd84a', '#8fd0ff', '#ffa9bd', '#a8e08c', '#cdb5ff', '#ffc38a'], MARKS = ['#ffe27a', '#b9e3d0', '#f7c6d2'];
-const prefs = { b: 1, p: 0, half: 0, low: true, tool: 'fountain', nibs: {}, backup: 0, ...JSON.parse(localStorage.getItem('bible-notes') || '{}') };
+const prefs = { b: 1, p: 0, half: 0, low: true, tool: 'fountain', nibs: {}, backup: 0, own: false, ...JSON.parse(localStorage.getItem('bible-notes') || '{}') };
 if (!PENS[prefs.tool]) prefs.tool = 'fountain';
 for (const k in PENS) prefs.nibs[k] = { c: 0, w: 1, ...prefs.nibs[k] };
 const savePrefs = () => localStorage.setItem('bible-notes', JSON.stringify(prefs));
 
 // Keys: "i/<book>/<page>" holds pen strokes [{t: pen, c: colour, w: width, p: [x, y, ...], f: [pressure, ...]}],
-// "m/<book>/<chapter>" holds painted text (see paint in touch.js).
+// "m/<book>/<chapter>" holds painted text (see paint in touch.js). Notes on the user's own text use "i2/" and "m2/":
+// its lines break elsewhere, so the two sets never mix. The text itself is in the store "bible" under "own".
 const dbReady = new Promise((ok, no) => {
-  const r = indexedDB.open('bible-notes', 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('notes');
+  const r = indexedDB.open('bible-notes', 2);
+  r.onupgradeneeded = () => { for (const n of ['notes', 'bible']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
   r.onsuccess = () => ok(r.result);
   r.onerror = () => no(r.error);
 });
-async function db(mode, work) {
-  const tx = (await dbReady).transaction('notes', mode), req = work(tx.objectStore('notes'));
+async function db(mode, work, store = 'notes') {
+  const tx = (await dbReady).transaction(store, mode), req = work(tx.objectStore(store));
   return new Promise((ok, no) => { tx.oncomplete = () => ok(req?.result); tx.onerror = tx.onabort = () => no(tx.error); });
 }
 const notes = new Map(); // what has been read so far
@@ -58,9 +60,11 @@ function change(key, list) {
 const json = async f => { const r = await fetch(`data/${f}.json`); if (!r.ok) throw new Error(f); return r.json(); };
 const cache = {};
 const get = f => cache[f] ??= json(f).catch(e => { delete cache[f]; throw e; });
-let books, layoutVersion;
-const refs = []; // verse number in the whole Bible -> [book, chapter, verse]
-const text = (b, c, v) => books[b - 1].ch[c - 1][v - 1];
+let books, krv, own = null, layoutVersion; // books is the text on the page: krv (built in) or own (from the user's file)
+const refs = []; // verse number in the built-in Bible -> [book, chapter, verse]; the word index counts this way
+const text = (b, c, v) => books[b - 1].ch[c - 1]?.[v - 1] ?? '(이 본문에는 없는 절이에요)';
+const kindOf = k => k.split('/')[0], onOwn = k => kindOf(k).endsWith('2'), shownNotes = () => [...noted].filter(k => onOwn(k) === (books === own));
+const OWN = '개역개정';
 const unit = b => b === 19 ? '편' : '장';
 const name = (b, c, v) => `${books[b - 1].n} ${v ? `${c}:${v}` : c + unit(b)}`;
 
@@ -100,7 +104,8 @@ $('fitBtn').onclick = () => { near = null; place(true); };
 
 // ---------- the page ----------
 let lineEls = []; // {row, c, v, a, z, el} for every line of text on the page
-const inkKey = () => `i/${prefs.b}/${prefs.p}`, markKey = c => `m/${prefs.b}/${c}`;
+const suffix = () => books === own ? '2' : '';
+const inkKey = () => `i${suffix()}/${prefs.b}/${prefs.p}`, markKey = c => `m${suffix()}/${prefs.b}/${c}`;
 function drawPage(slide = 0) {
   const book = books[prefs.b - 1], page = book.p[prefs.p], box = $('lines');
   box.replaceChildren();
@@ -343,7 +348,7 @@ function undo() {
   if (!last) return;
   const [key, list] = last, [kind, b, n] = key.split('/');
   put(key, list);
-  if (+b !== prefs.b || (kind === 'i' ? +n !== prefs.p : !lineEls.some(q => q.c === +n))) toast('다른 쪽에 쓴 것을 되돌렸어요');
+  if (+b !== prefs.b || (kind[0] === 'i' ? +n !== prefs.p : !lineEls.some(q => q.c === +n))) toast('다른 쪽에 쓴 것을 되돌렸어요');
   drawMarks();
   drawInk();
   drawTools();
@@ -461,10 +466,10 @@ $('find').onclick = () => { toggle('find')(); if (over) $('word').focus(); };
 $('menu').onclick = toggle('menu');
 function notedChapters(b) { // a page with handwriting counts for every chapter on it
   const out = new Set();
-  for (const k of noted) {
+  for (const k of shownNotes()) {
     const [kind, kb, n] = k.split('/');
     if (+kb !== b) continue;
-    if (kind === 'm') out.add(+n);
+    if (kind[0] === 'm') out.add(+n);
     else { const page = books[b - 1].p[n]; for (let i = 0; i < page?.length; i += 5) out.add(page[i + 1]); }
   }
   return out;
@@ -472,7 +477,7 @@ function notedChapters(b) { // a page with handwriting counts for every chapter 
 function drawOver() {
   const box = $('over');
   if (over === 'book' || over === 'chapter') {
-    const has = new Set([...noted].map(k => +k.split('/')[1]));
+    const has = new Set(shownNotes().map(k => +k.split('/')[1]));
     let html = `<div class="tabs"><button data-tab="book" aria-pressed="${over === 'book'}">책</button><button data-tab="chapter" aria-pressed="${over === 'chapter'}">${books[pickBook - 1].n}</button></div>`;
     if (over === 'book') for (const [title, a, z] of [['구약', 1, 39], ['신약', 40, 66]]) html += `<h3>${title}</h3><div class="gr wide">${books.slice(a - 1, z).map((q, i) => `<button data-b="${a + i}" class="${a + i === prefs.b ? 'now' : ''} ${has.has(a + i) ? 'dot' : ''}">${q.n}</button>`).join('')}</div>`;
     else {
@@ -495,29 +500,83 @@ function drawOver() {
     }
     search();
   } else if (over === 'menu') {
-    const n = [...noted].length, last = prefs.backup ? new Date(prefs.backup).toLocaleDateString('ko-KR') : '없음';
-    box.innerHTML = `<div class="menu"><h3>백업</h3><p>필기와 색칠은 이 탭에만 저장돼요. 앱이나 Chrome 데이터를 지우면 함께 사라지니 가끔 파일로 남겨 주세요.</p>
-      <div class="row"><button data-save ${n ? '' : 'disabled'}>백업 파일 만들기</button><button data-load>백업 가져오기</button></div><p class="quiet">마지막 백업: ${last}. 가져오기는 지금 필기에 더하기만 하고 지우지 않아요.</p>
+    const n = noted.size, last = prefs.backup ? new Date(prefs.backup).toLocaleDateString('ko-KR') : '없음';
+    box.innerHTML = `<div class="menu"><h3>본문</h3><p>지금 본문: ${books === own ? OWN + ' (내 파일)' : '개역한글'}. ${own ? '필기는 본문마다 따로 저장돼요.' : `가지고 있는 ${OWN} 파일(txt, csv)을 불러오면 기본 본문으로 써요. 파일은 이 탭에만 저장되고 인터넷에 올라가지 않아요.`}</p>
+      <div class="row">${own ? `<button data-swap>${books === own ? '개역한글로' : OWN + '으로'} 보기</button>` : ''}<button data-text>${own ? '다른 파일 불러오기' : OWN + ' 파일 불러오기'}</button></div>
+      <h3>백업</h3><p>필기와 색칠은 이 탭에만 저장돼요. 앱이나 Chrome 데이터를 지우면 함께 사라지니 가끔 파일로 남겨 주세요.</p>
+      <div class="row"><button data-save ${n ? '' : 'disabled'}>백업 파일 만들기</button><button data-load>백업 가져오기</button></div><p class="quiet">마지막 백업: ${last}. 가져오기는 지금 필기에 더하기만 하고 지우지 않아요.${own ? ` 백업 파일에는 ${OWN} 본문도 들어 있으니 다른 사람에게 보내지 마세요.` : ''}</p>
       <h3>쓰는 법</h3><p>펜은 쓰고, 손가락은 화면 왼쪽과 오른쪽을 눌러 넘겨요. 절 번호를 누르면 원어가 열려요. 두 손가락으로 벌리면 커져요. 고른 펜을 한 번 더 누르면 굵기를 바꿀 수 있어요.</p>
       <h3>자료</h3><p class="quiet">본문: 성경전서 개역한글판 (대한성서공회, 1961). 시편 표제는 한글 본문에 들어 있지 않아 원어 칸에서만 보여요.<br>
       히브리어: Westminster Leningrad Codex, 문법 표시는 Open Scriptures Hebrew Bible (CC BY 4.0).<br>헬라어: Robinson-Pierpont 비잔틴 본문 (2018). 개역한글이 따른 본문과 다른 곳이 있어요.<br>
       사전: Strong's Dictionaries, Open Scriptures (CC BY-SA). 짧은 한국어 뜻은 AI 번역이라 틀릴 수 있어요. 같은 조건(CC BY-SA)으로 나눠요.<br>절 맞춤: Copenhagen Alliance (CC BY-SA 4.0). 모음: crizin/bible-db.<br>글꼴: IBM Plex Sans KR, Noto Serif (SIL OFL 1.1).</p></div>`;
+  } else if (over === 'text') {
+    const q = pending, some = (list, title) => list.length ? `<h3>${title} ${list.length.toLocaleString()}개</h3><p class="quiet">${list.slice(0, 8).map(t => esc(t.slice(0, 80))).join('<br>')}${list.length > 8 ? '<br>…' : ''}</p>` : '';
+    const bad = q.gone.length > 0 || q.twice.length > 0, like = q.same / q.count;
+    box.innerHTML = `<div class="menu"><h3>${bad ? '이 파일은 아직 쓸 수 없어요' : '이 본문이 맞나요?'}</h3>
+      <p>${q.count.toLocaleString()}개 절을 읽었어요.${like > 0.9 ? ` ${Math.round(like * 100)}%가 개역한글과 똑같아요. ${OWN} 파일이 맞는지 확인해 주세요.` : ''}</p>
+      ${[[1, 1, 1], [19, 23, 1], [43, 3, 16]].map(([b, c, v]) => q.ch[b - 1][c - 1][v - 1] ? `<div class="item"><b>${name(b, c, v)}</b>${esc(q.ch[b - 1][c - 1][v - 1])}</div>` : '').join('')}
+      <div class="row">${bad ? '' : '<button data-keep>이 본문으로 쓰기</button>'}<button data-cancel>취소</button></div>
+      ${some(q.gone, '없는 장')}${some(q.twice, '내용이 다르게 두 번 나온 절')}${some(q.odd, '읽지 못한 줄')}${some(q.empty, '비어 있어 (없음)으로 채운 절')}${some(q.uneven, '절 수가 다른 장')}</div>`;
   }
 }
+
+// ---------- the user's own text ----------
+let pending = null;
+function useText(mine) {
+  const c = +$('where').textContent.match(/(\d+)[장편]/)?.[1] || 1;
+  prefs.own = !!(mine && own);
+  books = prefs.own ? own : krv;
+  flat = null;
+  undos.length = 0;
+  sheet = away = null;
+  showBack();
+  drawTools();
+  go(prefs.b, c, 1, false);
+}
+$('textfile').onchange = async () => {
+  const files = [...$('textfile').files];
+  $('textfile').value = '';
+  if (!files.length) return;
+  try {
+    pending = parse(await Promise.all(files.map(async f => ({ name: f.name, text: decode(await f.arrayBuffer()) }))), krv);
+    openOver('text');
+  } catch (e) { console.error(e); toast('파일을 읽지 못했어요'); }
+};
+async function keepText() {
+  const font = "400 100px Plex";
+  await document.fonts.load(font, '가');
+  if (!document.fonts.check(font, '가')) throw new Error('font');
+  const pen = document.createElement('canvas').getContext('2d'), seen = {};
+  pen.font = font;
+  pen.fontKerning = 'none';
+  const wide = s => { let w = 0; for (const ch of s) w += seen[ch] ??= pen.measureText(ch).width / 100; return Math.round(w * 1e6) / 1e6; };
+  const next = krv.map((k, b) => ({ ch: pending.ch[b], p: paginate(pending.ch[b], wide) }));
+  const moved = own && next.some((k, b) => JSON.stringify([k.ch, k.p]) !== JSON.stringify([own[b].ch, own[b].p]));
+  if (moved && [...noted].some(onOwn) && !confirm(`지금 ${OWN} 본문 위에 쓴 필기가 있어요. 본문을 바꾸면 글씨가 글자와 어긋날 수 있어요. 먼저 백업하는 게 안전해요. 그래도 바꿀까요?`)) return;
+  await setOwn(next);
+  pending = null;
+  useText(true);
+  closeOver();
+  toast(`${OWN}을 기본 본문으로 쓰고 있어요`);
+}
+async function setOwn(list) {
+  await db('readwrite', s => s.put(list, 'own'), 'bible');
+  own = named(list);
+}
+const named = list => list.map((k, b) => ({ n: krv[b].n, s: krv[b].s, ch: k.ch, p: k.p }));
 function search() {
   const box = $('found'), q = query.replace(/\s+/g, ' ').trim(), solid = q.replace(/ /g, '');
   const ref = q.replace(/요한\s*([123])서/, (_, n) => `요한${'일이삼'[n - 1]}서`).match(/^(\S*?[^\d\s])\s*(\d+)(?:\s*[:장편]\s*(\d+)?\s*절?)?$/);
   let html = '';
   if (ref) {
     const b = books.findIndex(k => k.s === ref[1] || k.n === ref[1]) + 1, c = +ref[2], v = +(ref[3] || 0);
-    if (b && books[b - 1].ch[c - 1] && (!v || text(b, c, v))) html += `<button class="item" data-ref="${b},${c},${v}"><b>${name(b, c, v)}로 가기</b>${esc(text(b, c, v || 1))}</button>`;
+    if (b && books[b - 1].ch[c - 1] && (!v || books[b - 1].ch[c - 1][v - 1])) html += `<button class="item" data-ref="${b},${c},${v}"><b>${name(b, c, v)}로 가기</b>${esc(text(b, c, v || 1))}</button>`;
   }
   if (solid.length < 2) { box.innerHTML = html || (solid ? '<p class="quiet">두 글자 이상 써 주세요.</p>' : ''); return; }
-  flat ??= refs.map(r => text(...r).replace(/\s/g, ''));
-  found = [];
-  flat.forEach((t, i) => { if (t.includes(solid)) found.push(i); });
+  flat ??= books.flatMap((k, b) => k.ch.flatMap((ch, c) => ch.map((t, v) => [[b + 1, c + 1, v + 1], t.replace(/\s/g, '')])));
+  found = flat.filter(q => q[1].includes(solid)).map(q => q[0]);
   const re = new RegExp([...solid].map(c => c.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('\\s*'), 'g');
-  html += `<h3>${found.length.toLocaleString()}개 절</h3>` + found.slice(0, shown).map(i => { const [b, c, v] = refs[i], t = text(b, c, v); let at = 0, out = ''; for (const m of t.matchAll(re)) { out += esc(t.slice(at, m.index)) + `<mark>${esc(m[0])}</mark>`; at = m.index + m[0].length; } return `<button class="item" data-go="${i}"><b>${name(b, c, v)}</b>${out + esc(t.slice(at))}</button>`; }).join('');
+  html += `<h3>${found.length.toLocaleString()}개 절</h3>` + found.slice(0, shown).map(([b, c, v]) => { const t = text(b, c, v); let at = 0, out = ''; for (const m of t.matchAll(re)) { out += esc(t.slice(at, m.index)) + `<mark>${esc(m[0])}</mark>`; at = m.index + m[0].length; } return `<button class="item" data-ref="${b},${c},${v}"><b>${name(b, c, v)}</b>${out + esc(t.slice(at))}</button>`; }).join('');
   if (found.length > shown) html += '<button class="more" data-more>더 보기</button>';
   box.innerHTML = html;
 }
@@ -529,14 +588,18 @@ $('over').onclick = e => {
   if (d.g) { genre = genre === d.g ? '' : d.g; return drawOver(); }
   if (d.c) { sheet = null; away = null; showBack(); closeOver(); return go(pickBook, +d.c, 1, false); }
   if ('more' in d) { shown += 100; return search(); }
-  if (d.go || d.ref) { const [b, c, v] = d.ref ? d.ref.split(',').map(Number) : refs[d.go]; leave(); sheet = null; closeOver(); return go(b, c, v || 1, !!v); }
+  if (d.ref) { const [b, c, v] = d.ref.split(',').map(Number); leave(); sheet = null; closeOver(); return go(b, c, v || 1, !!v); }
   if ('save' in d) save().catch(err => { console.error(err); toast('백업 파일을 만들지 못했어요'); });
   if ('load' in d) $('file').click();
+  if ('text' in d) $('textfile').click();
+  if ('swap' in d) { useText(!prefs.own); drawOver(); }
+  if ('cancel' in d) { pending = null; openOver('menu'); }
+  if ('keep' in d) keepText().catch(err => { console.error(err); toast('본문을 저장하지 못했어요. 저장 공간을 확인해 주세요'); });
 };
 async function save() {
   const [keys, values] = await Promise.all([db('readonly', s => s.getAllKeys()), db('readonly', s => s.getAll())]);
   const day = new Date().toLocaleDateString('sv'), a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'bible-notes', layout: layoutVersion, notes: Object.fromEntries(keys.map((k, i) => [k, values[i]])) })], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'bible-notes', layout: layoutVersion, own: own?.map(k => ({ ch: k.ch, p: k.p })), notes: Object.fromEntries(keys.map((k, i) => [k, values[i]])) })], { type: 'application/json' }));
   a.download = `필기성경-백업-${day}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -545,12 +608,12 @@ async function save() {
   drawOver();
   toast('백업 파일을 다운로드 폴더에 저장했어요');
 }
-function valid(key, list) { // a backup is a file from outside: check it before it goes into storage
+function valid(key, list, mine) { // a backup is a file from outside: check it before it goes into storage
   const num = x => typeof x === 'number' && isFinite(x), whole = (x, n) => Number.isInteger(x) && x >= 0 && x < n;
-  const m = /^([im])\/(\d+)\/(\d+)$/.exec(key), b = m && books[m[2] - 1];
+  const m = /^([im])(2?)\/(\d+)\/(\d+)$/.exec(key), b = m && (m[2] ? mine : krv)?.[m[3] - 1];
   if (!b || !Array.isArray(list)) return false;
-  if (m[1] === 'i') return !!b.p[m[3]] && list.every(s => s && ['ball', 'fountain', 'brush', 'marker'].includes(s.t) && whole(s.c, 6) && whole(s.w, 5) && Array.isArray(s.p) && Array.isArray(s.f) && s.f.length > 0 && s.p.length === s.f.length * 2 && s.p.every(num) && s.f.every(num));
-  const ch = b.ch[m[3] - 1];
+  if (m[1] === 'i') return !!b.p[m[4]] && list.every(s => s && ['ball', 'fountain', 'brush', 'marker'].includes(s.t) && whole(s.c, 6) && whole(s.w, 5) && Array.isArray(s.p) && Array.isArray(s.f) && s.f.length > 0 && s.p.length === s.f.length * 2 && s.p.every(num) && s.f.every(num));
+  const ch = b.ch[m[4] - 1];
   return !!ch && list.every(q => q && ch[q.v - 1] && whole(q.s, 999) && whole(q.e, 999) && q.s < q.e && [1, 2, 3].includes(q.k));
 }
 $('file').onchange = async () => {
@@ -559,7 +622,9 @@ $('file').onchange = async () => {
   if (!file) return;
   try {
     const d = JSON.parse(await file.text());
-    if (d.app !== 'bible-notes' || d.layout !== layoutVersion || !Object.entries(d.notes).every(([k, l]) => valid(k, l))) return toast('이 앱의 백업 파일이 아니거나 파일이 손상됐어요');
+    if (d.app !== 'bible-notes' || d.layout !== layoutVersion || d.own && !sound(d.own, krv) || !Object.entries(d.notes).every(([k, l]) => valid(k, l, d.own))) return toast('이 앱의 백업 파일이 아니거나 파일이 손상됐어요');
+    if (d.own && own && JSON.stringify(d.own) !== JSON.stringify(own.map(k => ({ ch: k.ch, p: k.p })))) return toast(`백업에 든 ${OWN} 본문이 지금 본문과 달라서 가져오지 않았어요`);
+    if (d.own && !own) { await setOwn(d.own); useText(true); }
     for (const [k, list] of Object.entries(d.notes)) {
       let now = await load(k);
       if (k[0] === 'i') now = merge(now, list);
@@ -589,9 +654,12 @@ document.addEventListener('visibilitychange', stayAwake);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
 try {
   const data = await json('text');
-  books = data.books;
+  books = krv = data.books;
   layoutVersion = data.layout;
   books.forEach((q, b) => q.ch.forEach((ch, c) => ch.forEach((_, v) => refs.push([b + 1, c + 1, v + 1]))));
+  const kept = await db('readonly', s => s.get('own'), 'bible');
+  if (kept) own = named(kept);
+  if (prefs.own && own) books = own; else prefs.own = false;
   if (!books[prefs.b - 1]?.p[prefs.p]) Object.assign(prefs, { b: 1, p: 0, half: 0 });
   drawTools();
   drawPage();

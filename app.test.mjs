@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { grammar } from './grammar.js';
 import { genreOf } from './psalms.js';
+import { decode, parse, sound } from './bible.js';
 import { createTouchFilter, merge, nibPath, nibRadii, paint, rubs, zone } from './touch.js';
 
 const codes = { HNcmpc: '명사 남성 복수 연계형', 'HR/Ncfsc': '전치사 + 명사 여성 단수 연계형', HVqp3ms: '동사 칼 완료 3인칭 남성 단수', 'HC/Vqw3ms': '접속사 + 동사 칼 연속 미완료 3인칭 남성 단수',
@@ -40,4 +41,26 @@ at('down', 3, 'pen', 100, 100, 1, 4000); at('up', 3, 'pen', 160, 100, 1, 4300);
 at('down', 4, 'touch', 600, 300, 20, 4500);
 assert.equal(at('up', 4, 'touch', 600, 300, 20, 4590).tap, false, 'nothing right after the pen');
 assert.equal(zone(100, 100, 800, 1000, 'touch'), 'prev');
+// The user's own text: every file style gives the same verses, and nothing unreadable goes unnoticed.
+const base = JSON.parse(readFileSync(new URL('data/text.json', import.meta.url))).books;
+const all = (book, head = () => []) => base.flatMap((k, b) => k.ch.flatMap((ch, c) => [...head(k, c), ...ch.map((t, v) => book(k, b, c + 1, v + 1, t))])).join('\r\n');
+const styles = {
+  short: [{ name: 'a.txt', text: '\ufeff' + all((k, b, c, v, t) => `${k.s}${c}:${v} ${v === 1 ? '<제목> ' : ''}${t}`) }],
+  long: [{ name: 'a.txt', text: all((k, b, c, v, t) => `${k.n} ${c}장 ${v}절 ${t}`) }],
+  heads: [{ name: 'a.txt', text: all((k, b, c, v, t) => `${v} ${t}`, (k, c) => [`${k.n} ${c + 1}${k.n === '시편' ? '편' : '장'}`, '']) }],
+  csv: [{ name: 'a.csv', text: all((k, b, c, v, t) => `${b + 1},${c},${v},"${t}"`) }],
+  files: base.map((k, b) => ({ name: `${b + 1}_${k.n}.txt`, text: k.ch.flatMap((ch, c) => ch.map((t, v) => `${c + 1}:${v + 1} ${t}`)).join('\n') })),
+};
+for (const [style, files] of Object.entries(styles)) {
+  const r = parse(files, base);
+  assert.deepEqual([r.odd, r.twice, r.gone, r.uneven, r.empty].map(q => q.slice(0, 3)), [[], [], [], [], []], style);
+  const wrong = base.flatMap((k, b) => k.ch.flatMap((ch, c) => ch.filter((t, v) => r.ch[b][c][v] !== t.replace(/\s+/g, ' ').trim()).map(t => k.n + (c + 1) + t)));
+  assert.deepEqual(wrong.slice(0, 3), [], style);
+}
+const r = parse([{ name: 'x.txt', text: '창1:1 가\n창1:1 나\n창1:3 다\n이어지는 줄\n요한1서 1:1 라\n창99:1 마' }], base);
+assert.deepEqual([r.odd, r.twice, r.empty, r.ch[61][0], r.gone.length], [['이어지는 줄', '창99:1 마'], ['창세기 1:1'], ['창세기 1:2'], ['라'], 1187]);
+assert.equal(decode(new Uint8Array([0xc3, 0xa2])), 'â');
+assert.equal(decode(new Uint8Array([0xc3, 0xa2, 0x31])), 'â1');
+assert.equal(decode(new Uint8Array([0xc5, 0xc2, 0xc3, 0xca])), '태초');
+assert.ok(sound(base, base) && !sound(base.slice(1), base) && !sound(base.map(k => ({ ...k, p: [[1, 999, 1, 0, 1]] })), base));
 console.log('ok:', seen.size, 'grammar codes');

@@ -68,7 +68,23 @@ button:focus-visible,input:focus-visible{outline:3px solid #3b82f6;outline-offse
 .port #pan .cols{display:grid;grid-template-columns:1fr 1fr;gap:28px}.port .det{border-top:0;padding-top:0}
 #over{position:absolute;inset:56px 0 0 0;background:var(--paper);z-index:7;padding:14px 28px 28px;overflow-y:auto;overscroll-behavior:contain;user-select:none}
 #over h3{margin:12px 0 6px;font-size:16px;font-weight:600}
-.tabs{display:flex;gap:8px;margin-bottom:6px}.tabs button{height:48px;padding:0 20px;border-radius:8px;font-size:17px}.tabs [aria-pressed=true]{background:var(--mark);color:#fff}
+#stage,#pan{transform:translateX(calc(var(--push,0px)*var(--aside,1)));transition:transform .22s ease-out}
+#drawer{position:absolute;left:0;top:56px;bottom:0;width:min(440px,86vw);z-index:7;background:var(--paper);border-right:1px solid var(--line);display:flex;flex-direction:column;transform:translateX(calc(var(--push,0px) - 100%));transition:transform .22s ease-out;touch-action:pan-y;user-select:none}
+.low #drawer{bottom:76px}
+.still #stage,.still #pan,.still #drawer{transition:none}
+#tools{touch-action:pan-y}
+.dh{display:flex;align-items:center;justify-content:space-between;height:52px;padding:0 8px 0 20px;font-size:18px;color:var(--mark);flex:none}.dh b{font-weight:600}
+.dh button{height:44px;padding:0 14px;border-radius:8px;background:var(--panel);color:var(--ink);font-size:16px}
+.cols3{flex:1;min-height:0;display:grid;grid-template-columns:2fr 1fr 1fr;border-top:1px solid var(--line)}
+.cols3>div{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;touch-action:pan-y}.cols3>div+div{border-left:1px solid var(--line)}
+.cols3 button{position:relative;display:block;width:100%;height:50px;border-bottom:1px solid var(--line);font-size:18px;white-space:nowrap}
+.cols3 small{font-size:14px;color:var(--quiet);margin-left:3px}
+#dbooks button{text-align:left}#dbooks small{display:inline-block;width:52px;margin:0 10px 0 0;text-align:right;color:var(--mark)}#dbooks p{padding:12px 16px}
+.cols3 [aria-pressed=true]{background:var(--soft);font-weight:600;box-shadow:inset 4px 0 var(--mark)}
+.cols3 .dot::after{content:'';position:absolute;right:8px;top:8px;width:7px;height:7px;border-radius:50%;background:var(--mark)}
+#dkeys{flex:none;display:grid;grid-template-columns:repeat(5,1fr);gap:5px;padding:8px;background:var(--panel);border-top:1px solid var(--line)}
+#dkeys button{height:44px;border-radius:6px;background:var(--paper);font-size:18px}
+@media (prefers-reduced-motion:reduce){#stage,#pan,#drawer{transition:none}}
 .gr{display:grid;grid-template-columns:repeat(10,1fr);gap:4px}.gr.wide{grid-template-columns:repeat(6,1fr)}
 .land .gr{grid-template-columns:repeat(20,1fr)}.land .gr.wide{grid-template-columns:repeat(11,1fr)}
 .gr button{position:relative;height:44px;border-radius:6px;background:var(--g,var(--panel));font-size:17px;min-width:0}
@@ -87,6 +103,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #3b82f6;outline-offse
   <div id="stage"><div id="page"><div id="lines"></div><div id="edge"></div><svg id="gm" viewBox="0 0 900 1380"></svg><svg id="gi" viewBox="0 0 900 1380"></svg></div><div id="bar" hidden></div><button id="fitBtn" hidden></button></div>
   <div id="pan" hidden></div>
   <div id="tools"></div><div id="nib" hidden></div>
+  <div id="drawer" inert><div class="dh"><b id="picked"></b><button id="genres">시편 분류</button></div><div class="cols3"><div id="dbooks" aria-label="책"></div><div id="dchaps" aria-label="장"></div><div id="dverses" aria-label="절"></div></div><div id="dkeys" aria-label="책 이름 초성"></div></div>
   <div id="over" hidden></div>
   <div id="toast" role="status" hidden></div>
   <input type="file" id="file" accept=".json,application/json" hidden>

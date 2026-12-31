@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { grammar } from './grammar.js';
 import { genreOf } from './psalms.js';
+import { greek, hebrew } from './reading.js';
 import { decode, parse, regrid, rowsOf, sheets, sound } from './bible.js';
 import { createTouchFilter, merge, nibPath, nibRadii, paint, rubs } from './touch.js';
 
@@ -76,4 +77,9 @@ ps.p.forEach(page => { for (let i = 0; i < page.length; i += 5) {
   const [c, [s]] = got[0], to = qs[c - 1], n = (Math.floor(s.p[1] / 46) - (page[i + 2] ? 2 : 1)) * 5;
   assert.deepEqual([...to.slice(n + 1, n + 5), s.p[1] % 46], [...page.slice(i + 1, i + 5), 20]);
 } });
+// Readings, including the name that is read as another word and the closing ayin of the Shema.
+const verse = (b, at) => JSON.parse(readFileSync(new URL(`./data/w${b}.json`, import.meta.url)))[at].map(q => b > 39 ? greek(q[0]) : hebrew(...q)).join(' ');
+assert.equal(verse(5, '6:4'), '셰마 이스라엘 아도나이 엘로헤누 아도나이 에하드');
+assert.ok(verse(1, '1:1').startsWith('베레쉬트 바라 엘로힘'));
+assert.ok(verse(43, '1:1').startsWith('엔 아르케 엔 호 로고스'));
 console.log('ok:', seen.size, 'grammar codes');

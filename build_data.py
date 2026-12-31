@@ -97,6 +97,9 @@ plain = lambda s: ''.join(ch for ch in unicodedata.normalize('NFD', s) if ch.isa
 accented = {}  # the word list has bare Greek letters; the running text has the accents
 for b, c, v, t in db.execute("select book, chapter, verse, text from verses where source='byz'"):
     accented[b, c, v] = [re.sub(r'^[^\w]+|[^\w᾽’\']+$', '', x) for x in re.split(r'[\s—]+', t) if plain(x)]
+# Eleven words lost their oversized, small or raised letters in the database. Letters from openscriptures/morphhb.
+WHOLE = {(3, 11, 42, 4): 'גָּח֜וֹן', (4, 27, 5, 4): 'מִשְׁפָּטָ֖ן', (5, 6, 4, 1): 'שְׁמַ֖ע', (5, 6, 4, 6): 'אֶחָֽד', (7, 18, 30, 11): 'מְנַשֶּׁ֜ה', (18, 38, 13, 5): 'רְשָׁעִ֣ים',
+         (18, 38, 15, 2): 'מֵרְשָׁעִ֣ים', (19, 80, 14, 3): 'מִיָּ֑עַר', (20, 16, 28, 5): 'וְ֝נִרְגָּ֗ן', (23, 44, 14, 12): 'אֹ֖רֶן', (24, 39, 13, 5): 'וּנְבֽוּשַׁזְבָּן֙'}
 words = [{} for _ in range(66)]
 occ = {}
 total = 0
@@ -106,6 +109,11 @@ for b, c, v, cc, cv, w, source, surface, morph, strong in db.execute(
     if source == 'byz':
         assert plain(accented[b, c, v][w - 1]) == plain(surface), (b, c, v, w)
         surface = accented[b, c, v][w - 1]
+    elif (b, c, v, w) in WHOLE:
+        nfd = lambda s: unicodedata.normalize('NFD', s)  # the two sources order the vowel marks differently
+        whole = WHOLE[b, c, v, w]
+        assert nfd(whole).startswith(nfd(surface)), (b, c, v, w)
+        surface += whole[len(surface):]
     kc, kv = (cc, 0) if cv == 0 else canon.get((b, cc, cv)) or STRAY[b, cc, cv]
     words[b - 1].setdefault(f'{kc}:{kv}', []).append([surface, strong or '', morph])
     words[b - 1][f'{kc}:{kv}'][-1][0] = surface.replace('\u034f', '')  # an invisible joiner the font does not have
@@ -139,7 +147,7 @@ for side in 'HG':
     dump(f'occ{side}.json', where)
 
 # ---------- fonts ----------
-ui = ''.join((here / f).read_text(encoding='utf-8') for f in ('index.html', 'app.js', 'psalms.js', 'grammar.js', 'glosses.txt') if (here / f).exists())
+ui = ''.join((here / f).read_text(encoding='utf-8') for f in ('index.html', 'app.js', 'psalms.js', 'grammar.js', 'reading.js', 'glosses.txt') if (here / f).exists())
 ascii_ = ''.join(map(chr, range(32, 127))) + ' ·…‹›▾×~“”‘’—–'
 letters = set(ascii_ + ui + ''.join(t for *_, t in rows))
 vend = here / 'vendor'

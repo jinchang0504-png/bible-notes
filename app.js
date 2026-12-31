@@ -1,6 +1,7 @@
 import { createTouchFilter, FINGER_SIZE, LIMITS, merge, nibPath, nibRadii, paint, rubs, strokePath } from './touch.js';
 import { grammar } from './grammar.js';
 import { BOOKS, GENRES, genreOf } from './psalms.js';
+import { greek, hebrew } from './reading.js';
 import { decode, paginate, parse, regrid, rowsOf, sheets, sound } from './bible.js';
 
 const $ = id => document.getElementById(id);
@@ -18,7 +19,7 @@ function toast(text) {
 const PENS = { ball: ['볼펜', 1], fountain: ['만년필', 1.2], brush: ['붓펜', 1.8], marker: ['형광펜', 7], text: ['글자 칠', 0], rub: ['지우개', 0] }; // name, width factor
 const WIDTHS = [1.6, 2.3, 3.2, 4.4, 6]; // page units
 const INK = ['#14202b', '#c0322b', '#0b5c8a', '#1f7a55', '#7a4a9c', '#b86a00'], PALE = ['#ffd84a', '#8fd0ff', '#ffa9bd', '#a8e08c', '#cdb5ff', '#ffc38a'], MARKS = ['#ffe27a', '#b9e3d0', '#f7c6d2'];
-const prefs = { b: 1, c: 1, top: 0, low: true, tool: 'fountain', nibs: {}, backup: 0, own: false, ...JSON.parse(localStorage.getItem('bible-notes') || '{}') };
+const prefs = { b: 1, c: 1, top: 0, tool: 'fountain', nibs: {}, backup: 0, own: false, ...JSON.parse(localStorage.getItem('bible-notes') || '{}') };
 if (!PENS[prefs.tool]) prefs.tool = 'fountain';
 for (const k in PENS) prefs.nibs[k] = { c: 0, w: 1, ...prefs.nibs[k] };
 const savePrefs = () => localStorage.setItem('bible-notes', JSON.stringify(prefs));
@@ -76,19 +77,19 @@ const PW = 900, ROW = 46;
 let view = { land: false, aw: 1, ah: 1, vh: 1, s: 1, x: 0 }, near = null, sheet = null, target = null, high = 1380; // near: {z, x} while zoomed in
 const scale = () => view.s * (near?.z || 1), shift = () => near ? near.x + near.z * view.x : view.x;
 function layout(move) {
-  const app = $('app'), W = app.clientWidth, H = app.clientHeight, land = W > H;
-  const l = prefs.low ? 0 : 72, b = prefs.low ? 76 : 0, aw = W - l, ah = H - b;
+  const app = $('app'), W = app.clientWidth, H = app.clientHeight, land = W > H, aw = W, ah = H;
   const s = Math.min(1.25, (land ? aw - 320 : aw) / PW), open = !!sheet, low = Math.round(ah * 0.48);
-  app.className = `${prefs.low ? 'low' : 'left'} ${land ? 'land' : 'port'}`;
+  app.className = land ? 'land' : 'port';
+  app.style.setProperty('--lift', (open && !land ? low : 0) + 'px');
   if (drawerOpen) push($('drawer').offsetWidth);
   view = { land, aw, ah, vh: open && !land ? ah - low : ah, s, x: land && open ? 0 : (aw - PW * s) / 2 };
-  Object.assign($('stage').style, { left: l + 'px', top: 0, width: aw + 'px', height: ah + 'px' });
-  app.style.setProperty('--aside', 1 - (l + view.x + 24 * view.s) / $('drawer').offsetWidth); // the empty left margin goes under the drawer
+  Object.assign($('stage').style, { left: 0, top: 0, width: aw + 'px', height: ah + 'px' });
+  app.style.setProperty('--aside', 1 - (view.x + 24 * view.s) / $('drawer').offsetWidth); // the empty left margin goes under the drawer
   app.style.setProperty('--cover', (land && open ? aw - PW * s : 0) + 'px');
   $('pan').hidden = !open;
   Object.assign($('pan').style, land
-    ? { left: l + PW * s + 'px', right: 0, top: 0, bottom: b + 'px', height: 'auto', borderLeft: '1px solid var(--line)', borderTop: 0 }
-    : { left: l + 'px', right: 0, top: 'auto', bottom: b + 'px', height: low + 'px', borderLeft: 0, borderTop: '1px solid var(--line)' });
+    ? { left: PW * s + 'px', right: 0, top: 0, bottom: 0, height: 'auto', borderLeft: '1px solid var(--line)', borderTop: 0 }
+    : { left: 0, right: 0, top: 'auto', bottom: 0, height: low + 'px', borderLeft: 0, borderTop: '1px solid var(--line)' });
   place(move);
 }
 function place(move) {
@@ -236,22 +237,24 @@ async function openWords(b, c, v) {
   place(true);
   await drawWords();
 }
+const NAME_NOTE = '적힌 글자는 하나님의 이름 여호와(야웨)인데, 소리 내어 읽을 때는 아도나이(주)로 읽어요. ';
+const say = q => q[1][0] === 'G' || /\p{Script=Greek}/u.test(q[0]) ? greek(q[0]) : hebrew(...q);
 async function drawWords() {
   const my = sheet, all = [...my.title, ...my.words], g = my.L === 'G';
-  const chip = (q, i) => { const e = my.lex[q[1].slice(1)]; return `<button data-w="${i}" aria-pressed="${i === my.at}"><b lang="${g ? 'grc' : 'he'}">${esc(q[0])}</b><span>${esc(e ? short(e) : '전치사+대명사')}</span></button>`; };
+  const chip = (q, i) => { const e = my.lex[q[1].slice(1)]; return `<button data-w="${i}" aria-pressed="${i === my.at}"><b lang="${g ? 'grc' : 'he'}">${esc(q[0])}</b><i>${say(q) || '읽기 없음'}</i><span>${esc(e ? short(e) : '전치사+대명사')}</span></button>`; };
   let html = `<div class="bar"><span>${esc(name(my.b, my.c, my.v))} 원어</span><button data-x>닫기</button></div>`;
   if (!all.length) html += '<p>이 절은 원어 자료에 없어요. 사본에 따라 없거나 앞뒤 절에 포함된 절이에요.</p>';
   else {
     const n = my.title.length, w = all[my.at], e = my.lex[w[1].slice(1)];
-    html += `<div class="cols"><div><div class="heb ${g ? 'gk' : ''}">${n ? `<div class="sub">히브리어 표제</div>${my.title.map(chip).join('')}<div class="sub">본문</div>` : ''}${my.words.map((q, i) => chip(q, i + n)).join('')}</div></div><div class="det">
-      <div class="big"><b lang="${g ? 'grc' : 'he'}">${esc(e ? e[0] : w[0])}</b><strong>${esc(e?.[3] || '')}</strong></div>
+    html += `<div class="cols"><div><div class="heb ${g ? 'gk' : ''}">${n ? `<div class="sub">히브리어 표제</div>${my.title.map(chip).join('')}<div class="sub">본문</div>` : ''}${my.words.map((q, i) => chip(q, i + n)).join('')}</div><p class="aloud"><b>이어서 읽기</b> ${my.words.map(say).filter(Boolean).join(' ')}</p></div><div class="det">
+      <div class="big"><b lang="${g ? 'grc' : 'he'}">${esc(e ? e[0] : w[0])}</b><i>${e ? say([e[0], w[1], '']) : say(w)}</i><strong>${esc(e?.[3] || '')}</strong></div>
       <p>${esc(grammar(w[2]))}</p>`;
     if (e) {
       const list = (await get('occ' + my.L))[w[1].slice(1)];
       if (sheet !== my || all[my.at] !== w) return;
       let i = 0;
       const at = list.map(d => i += d);
-      html += `<p class="quiet">${e[3] ? '한국어 뜻은 AI 번역. ' : ''}${esc(e[1])}, 스트롱 ${w[1]}<br>${esc(e[2])}</p>
+      html += `<p class="quiet">${/^H306[89]$/.test(w[1]) ? NAME_NOTE : ''}${e[3] ? '한국어 뜻은 AI 번역. ' : ''}${esc(e[1])}, 스트롱 ${w[1]}<br>${esc(e[2])}</p>
         <h4>이 단어가 쓰인 구절 ${at.length.toLocaleString()}곳</h4>${at.slice(0, my.more).map(verseItem).join('')}${at.length > my.more ? '<button class="more" data-more>더 보기</button>' : ''}`;
     }
     html += '</div></div>';
@@ -388,9 +391,16 @@ function icon(k, w, on) {
 function drawTools() {
   const t = prefs.tool, cs = t === 'marker' ? PALE : t === 'text' ? MARKS : t === 'rub' ? [] : INK;
   $('tools').innerHTML = Object.keys(PENS).map(k => `<button class="tool" data-t="${k}" aria-pressed="${t === k}">${icon(k, prefs.nibs[k].w, t === k)}${PENS[k][0]}</button>`).join('')
-    + `<div id="inks" style="${prefs.low ? 'width:228px' : 'height:108px;align-content:flex-start'}">${cs.map((c, i) => `<button data-c="${i}" aria-label="색 ${i + 1}" aria-pressed="${prefs.nibs[t].c === i}" style="--c:${c}"><i></i></button>`).join('')}</div>`
-    + `<button class="act" data-undo ${undos.length ? '' : 'disabled'}>되돌리기</button><button class="act" data-move>${prefs.low ? '왼쪽으로' : '아래로'}</button>`;
+    + `<div id="inks">${cs.map((c, i) => `<button data-c="${i}" aria-label="색 ${i + 1}" aria-pressed="${prefs.nibs[t].c === i}" style="--c:${c}"><i></i></button>`).join('')}</div>`
+    + `<button class="act" data-undo ${undos.length ? '' : 'disabled'}>되돌리기</button><button class="act" data-shut>닫기</button>`;
+  $('pen').innerHTML = icon(t, prefs.nibs[t].w);
+  $('pen').setAttribute('aria-label', `필기 도구 열기, 지금 ${PENS[t][0]}`);
+  $('undo').hidden = !undos.length;
 }
+// The tools stay out of sight behind the pen button, slide in from the left, and leave as soon as the page is touched.
+function showTools(open) { $('tools').classList.toggle('open', open); $('tools').inert = !open; if (!open) drawNib(false); }
+$('pen').onclick = () => showTools(true);
+$('undo').onclick = undo;
 function drawNib(open) {
   $('nib').hidden = !open;
   if (open) $('nib').innerHTML = WIDTHS.map((_, i) => `<button data-n="${i}" aria-label="굵기 ${i + 1}" aria-pressed="${prefs.nibs[prefs.tool].w === i}">${icon(prefs.tool, i)}</button>`).join('');
@@ -404,7 +414,7 @@ $('tools').onclick = e => {
     drawNib(again && $('nib').hidden);
   } else if (d.c) prefs.nibs[prefs.tool].c = +d.c;
   else if ('undo' in d) undo();
-  else { prefs.low = !prefs.low; drawNib(false); near = null; layout(); }
+  else return showTools(false);
   if (d.c) drawNib(!$('nib').hidden);
   savePrefs();
   drawTools();
@@ -488,7 +498,7 @@ function onFingers(e, type, X, Y) {
       if (Math.max(ax, ay) <= LIMITS.move) return;
       if (ax > ay && !near) {
         drag = null;
-        if (X > tip.x0 && atEdge(tip.x0)) { pinched = true; pulling = e.clientX; drawNib(false); readyDrawer(); }
+        if (X > tip.x0 && atEdge(tip.x0)) { pinched = true; pulling = e.clientX; readyDrawer(); }
         else if (onText(tip.x0) && tips.size === 1) { pinched = true; leaf = tip.x0; showLeaf(X - leaf); }
         return;
       }
@@ -519,7 +529,7 @@ function onPointer(e) {
   if (e.target.closest?.('#fitBtn,#back') || e.pointerType !== 'touch' && e.target.closest?.('#grip')) return;
   const type = { pointerdown: 'down', pointermove: 'move', pointerup: 'up', pointercancel: 'cancel' }[e.type];
   const o = $('stage').getBoundingClientRect(), X = e.clientX - o.left, Y = e.clientY - o.top, pen = e.pointerType !== 'touch';
-  if (type === 'down') drawNib(false);
+  if (type === 'down') showTools(false);
   if (type === 'down' && drawerOpen) { dead = e.pointerId; slide(false); }
   if (e.pointerId === dead) { if (type === 'up' || type === 'cancel') dead = null; return; } // the touch that closed the drawer does nothing else
   if (e.pointerType === 'pen') { penAt = e.timeStamp; stopScroll(); }
@@ -567,7 +577,7 @@ addEventListener('keydown', e => {
 
 // ---------- choosing, searching, backup ----------
 let over = '', genre = '', query = '', found = [], shown = 50, flat;
-function openOver(what) { slide(false); over = what; $('overbar').hidden = $('over').hidden = false; $('overname').textContent = { find: '찾기', menu: '메뉴', psalms: '시편 분류', text: '본문 불러오기' }[what]; $('over').scrollTop = 0; drawNib(false); drawOver(); }
+function openOver(what) { slide(false); over = what; showTools(false); $('overbar').hidden = $('over').hidden = false; $('overname').textContent = { find: '찾기', menu: '메뉴', psalms: '시편 분류', text: '본문 불러오기' }[what]; $('over').scrollTop = 0; drawNib(false); drawOver(); }
 function closeOver() { over = ''; $('overbar').hidden = $('over').hidden = true; document.activeElement?.blur(); }
 $('grip').onclick = () => slide(!drawerOpen);
 $('shut').onclick = closeOver;
@@ -594,10 +604,10 @@ function drawOver() {
       <div class="row">${own ? `<button data-swap>${books === own ? '개역한글로' : OWN + '으로'} 보기</button>` : ''}<button data-text>${own ? '다른 파일 불러오기' : OWN + ' 파일 불러오기'}</button></div>
       <h3>백업</h3><p>필기와 색칠은 이 탭에만 저장돼요. 앱이나 Chrome 데이터를 지우면 함께 사라지니 가끔 파일로 남겨 주세요.</p>
       <div class="row"><button data-save ${n ? '' : 'disabled'}>백업 파일 만들기</button><button data-load>백업 가져오기</button></div><p class="quiet">마지막 백업: ${last}. 가져오기는 지금 필기에 더하기만 하고 지우지 않아요.${own ? ` 백업 파일에는 ${OWN} 본문도 들어 있으니 다른 사람에게 보내지 마세요.` : ''}</p>
-      <h3>쓰는 법</h3><p>펜은 쓰고, 손가락으로 위아래로 밀면 스크롤, 본문 위에서 옆으로 밀면 앞뒤 장으로 가요. 갈 장의 이름이 진해졌을 때 떼면 넘어가고, 되돌아오면 취소돼요. 왼쪽 끝에서 오른쪽으로 밀거나 끝에 있는 회색 손잡이를 누르면 책, 장, 절, 찾기, 메뉴가 나와요. 키보드는 화살표로 움직여요. 절 번호를 누르면 원어가 열려요. 두 손가락으로 벌리면 커져요. 고른 펜을 한 번 더 누르면 굵기를 바꿀 수 있어요.</p>
+      <h3>쓰는 법</h3><p>펜은 쓰고, 손가락으로 위아래로 밀면 스크롤, 본문 위에서 옆으로 밀면 앞뒤 장으로 가요. 갈 장의 이름이 진해졌을 때 떼면 넘어가고, 되돌아오면 취소돼요. 왼쪽 끝에서 오른쪽으로 밀거나 끝에 있는 회색 손잡이를 누르면 책, 장, 절, 찾기, 메뉴가 나와요. 키보드는 화살표로 움직여요. 절 번호를 누르면 원어가 열려요. 두 손가락으로 벌리면 커져요. 왼쪽 아래 펜을 누르면 필기 도구가 나와요. 고른 펜을 한 번 더 누르면 굵기를 바꿀 수 있어요.</p>
       <h3>자료</h3><p class="quiet">본문: 성경전서 개역한글판 (대한성서공회, 1961). 시편 표제는 한글 본문에 들어 있지 않아 원어 칸에서만 보여요.<br>
       히브리어: Westminster Leningrad Codex, 문법 표시는 Open Scriptures Hebrew Bible (CC BY 4.0).<br>헬라어: Robinson-Pierpont 비잔틴 본문 (2018). 개역한글이 따른 본문과 다른 곳이 있어요.<br>
-      사전: Strong's Dictionaries, Open Scriptures (CC BY-SA). 짧은 한국어 뜻은 AI 번역이라 틀릴 수 있어요. 같은 조건(CC BY-SA)으로 나눠요.<br>절 맞춤: Copenhagen Alliance (CC BY-SA 4.0). 모음: crizin/bible-db.<br>글꼴: IBM Plex Sans KR, Noto Serif (SIL OFL 1.1).</p></div>`;
+      사전: Strong's Dictionaries, Open Scriptures (CC BY-SA). 짧은 한국어 뜻은 AI 번역이라 틀릴 수 있어요. 한글 발음은 규칙으로 만든 신학교식 읽기예요(히브리어는 ב를 늘 ㅂ으로, 헬라어는 에라스무스식). 실제 발음과 조금 다르고, 드물게 틀릴 수 있어요. 같은 조건(CC BY-SA)으로 나눠요.<br>절 맞춤: Copenhagen Alliance (CC BY-SA 4.0). 모음: crizin/bible-db.<br>글꼴: IBM Plex Sans KR, Noto Serif (SIL OFL 1.1).</p></div>`;
   } else if (over === 'text') {
     const q = pending, some = (list, title) => list.length ? `<h3>${title} ${list.length.toLocaleString()}개</h3><p class="quiet">${list.slice(0, 8).map(t => esc(t.slice(0, 80))).join('<br>')}${list.length > 8 ? '<br>…' : ''}</p>` : '';
     const bad = q.gone.length > 0 || q.twice.length > 0, like = q.same / q.count;
@@ -656,6 +666,7 @@ const named = list => list.map((k, b) => ({ n: krv[b].n, s: krv[b].s, ch: k.ch, 
 const upgrade = (key, list) => { const [kind, b, p] = key.split('/'), k = (kind === 'i2' ? own : krv)[b - 1]; return Object.entries(regrid(list, k.p[p], k.q)).map(([c, l]) => [`${kind.replace('i', 's')}/${b}/${c}`, l]); };
 // ---------- the drawer: book, chapter, verse ----------
 // It comes out from the left and pushes the page aside. --push is how far it is out, in pixels.
+const GROUPS = [[1, '율법서'], [6, '역사서'], [18, '시가서'], [23, '대선지서'], [28, '소선지서'], [40, '복음서'], [44, '역사서'], [45, '바울서신'], [58, '공동서신'], [66, '예언서']]; // first book of each
 let drawerOpen = false, pick = { b: 1, c: 1 }, initials = '';
 const KEYS = [...'ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ'], LEADS = [...'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ'];
 const leads = w => [...w].map(ch => LEADS[Math.floor((ch.charCodeAt(0) - 0xac00) / 588)]).join('');
@@ -666,7 +677,7 @@ function readyDrawer() {
   drawDrawer(true);
 }
 function slide(open) {
-  if (open && !drawerOpen) { if (over) closeOver(); drawNib(false); stopScroll(); readyDrawer(); }
+  if (open && !drawerOpen) { if (over) closeOver(); showTools(false); stopScroll(); readyDrawer(); }
   drawerOpen = open;
   $('drawer').inert = !open;
   push(open ? $('drawer').offsetWidth : 0);
@@ -674,11 +685,16 @@ function slide(open) {
 function drawDrawer(jump) {
   const has = new Set(shownNotes().map(k => +k.split('/')[1])), dots = notedChapters(pick.b), u = unit(pick.b);
   const list = books.map((k, i) => [k, i + 1]).filter(([k]) => leads(k.n).startsWith(initials) || leads(k.s).startsWith(initials));
+  const row = ([k, b], i) => {
+    const group = b => GROUPS.findLast(g => g[0] <= b), was = i && list[i - 1][1], nt = b > 39;
+    return (!was || nt !== was > 39 ? `<h3 class="${nt ? 'nt' : ''}">${nt ? '신약' : '구약'}</h3>` : '') + (!was || group(b) !== group(was) ? `<h4 class="${nt ? 'nt' : ''}">${group(b)[1]}</h4>` : '')
+      + `<button data-b="${b}" aria-pressed="${b === pick.b}" class="${nt ? 'nt' : ''} ${has.has(b) ? 'dot' : ''}"><small>${k.s}</small>${k.n}</button>`;
+  };
   const column = (id, html, moved) => { const y = $(id).scrollTop; $(id).innerHTML = html; $(id).scrollTop = moved ? 0 : y; if (jump || moved) $(id).querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'center' }); };
   const numbers = (n, key, on, u, dot) => Array.from({ length: n }, (_, i) => `<button data-${key}="${i + 1}" aria-pressed="${i + 1 === on}" class="${dot?.has(i + 1) ? 'dot' : ''}">${i + 1}<small>${u}</small></button>`).join('');
   $('picked').textContent = initials || name(pick.b, pick.c || 1).replace(pick.c ? '' : / \S+$/, '');
   $('genres').hidden = pick.b !== 19;
-  column('dbooks', list.map(([k, b]) => `<button data-b="${b}" aria-pressed="${b === pick.b}" class="${has.has(b) ? 'dot' : ''}"><small>${k.s}</small>${k.n}</button>`).join('') || '<p class="quiet">맞는 책이 없어요</p>', initials);
+  column('dbooks', list.map(row).join('') || '<p class="quiet">맞는 책이 없어요</p>', initials);
   column('dchaps', numbers(books[pick.b - 1].ch.length, 'c', pick.c, u, dots), !pick.c);
   column('dverses', pick.c ? numbers(books[pick.b - 1].ch[pick.c - 1].length, 'v', 0, '절') : '', true);
   $('dkeys').innerHTML = KEYS.map(k => `<button data-k="${k}">${k}</button>`).join('') + `<button data-k="" aria-label="지우기" ${initials ? '' : 'disabled'}>⌫</button>`;
@@ -703,11 +719,11 @@ $('drawer').onclick = e => {
   } else if (d.c) { pick.c = +d.c; visit(1, false); drawDrawer(); }
   else if (d.v) { visit(+d.v, true); slide(false); }
 };
-// A sideways stroke on the drawer closes it; on the tool bar at the left edge it opens the drawer.
-for (const [id, way] of [['drawer', -1], ['tools', 1]]) {
+// Both slide out from the left, so a stroke to the left puts them back.
+for (const [id, shut] of [['drawer', slide], ['tools', showTools]]) {
   let from = null;
   $(id).addEventListener('pointerdown', e => { from = e.pointerType === 'touch' ? [e.clientX, e.clientY] : null; });
-  $(id).addEventListener('pointermove', e => { if (from && (e.clientX - from[0]) * way > 50 && Math.abs(e.clientY - from[1]) < 40) { from = null; slide(way > 0); } });
+  $(id).addEventListener('pointermove', e => { if (from && e.clientX - from[0] < -50 && Math.abs(e.clientY - from[1]) < 40) { from = null; shut(false); } });
 }
 // In the installed app a swipe from the very edge is Android's "back". It closes what is open, or brings out the drawer.
 if (matchMedia('(display-mode: standalone)').matches) {

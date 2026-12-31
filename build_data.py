@@ -147,7 +147,7 @@ for side in 'HG':
     dump(f'occ{side}.json', where)
 
 # ---------- fonts ----------
-ui = ''.join((here / f).read_text(encoding='utf-8') for f in ('index.html', 'app.js', 'psalms.js', 'grammar.js', 'reading.js', 'glosses.txt') if (here / f).exists())
+ui = ''.join((here / f).read_text(encoding='utf-8') for f in ('index.html', 'app.js', 'psalms.js', 'grammar.js', 'reading.js', 'sermons.js', 'glosses.txt') if (here / f).exists())
 ascii_ = ''.join(map(chr, range(32, 127))) + ' ·…‹›▾×~“”‘’—–'
 letters = set(ascii_ + ui + ''.join(t for *_, t in rows))
 vend = here / 'vendor'

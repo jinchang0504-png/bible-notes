@@ -5,6 +5,7 @@ import { grammar } from './grammar.js';
 import { genreOf } from './psalms.js';
 import { greek, hebrew } from './reading.js';
 import { decode, parse, regrid, rowsOf, sheets, sound } from './bible.js';
+import { kindFor, newest, newId, sameText, sound as soundSermon } from './sermons.js';
 import { createTouchFilter, merge, nibPath, nibRadii, paint, rubs } from './touch.js';
 
 const codes = { HNcmpc: '명사 남성 복수 연계형', 'HR/Ncfsc': '전치사 + 명사 여성 단수 연계형', HVqp3ms: '동사 칼 완료 3인칭 남성 단수', 'HC/Vqw3ms': '접속사 + 동사 칼 연속 미완료 3인칭 남성 단수',
@@ -77,6 +78,14 @@ ps.p.forEach(page => { for (let i = 0; i < page.length; i += 5) {
   const [c, [s]] = got[0], to = qs[c - 1], n = (Math.floor(s.p[1] / 46) - (page[i + 2] ? 2 : 1)) * 5;
   assert.deepEqual([...to.slice(n + 1, n + 5), s.p[1] % 46], [...page.slice(i + 1, i + 5), 20]);
 } });
+// Sermons
+const one = { id: 'abc123', date: '2027-01-03', b: 19, c: 23, v1: 1, v2: 3, title: '', who: '', kind: '주일' };
+assert.deepEqual(['2027-01-03', '2027-01-06', '2027-01-08', '2027-01-04'].map(kindFor), ['주일', '수요', '금요', '']);
+assert.ok(sameText(one, { ...one, id: 'other1', date: '2027-02-07' }) && sameText(one, { ...one, v1: 0, v2: 0 }) && sameText(one, { ...one, v1: 3, v2: 6 }));
+assert.ok(!sameText(one, { ...one, v1: 4, v2: 6 }) && !sameText(one, { ...one, c: 24 }));
+assert.ok(soundSermon(one, base) && /^[a-z0-9]{6,24}$/.test(newId()) && newId() !== newId());
+for (const bad of [{ id: '"><img' }, { date: '2027-13-40' }, { c: 151 }, { v1: 5 }, { v1: 0 }, { title: 7 }, { kind: '<b>' }]) assert.ok(!soundSermon({ ...one, ...bad }, base), JSON.stringify(bad));
+assert.deepEqual(newest([one, { ...one, id: 'abc124' }, { ...one, id: 'aaaaaa', date: '2027-02-07' }]).map(r => r.id), ['aaaaaa', 'abc124', 'abc123']);
 // Readings, including the name that is read as another word and the closing ayin of the Shema.
 const verse = (b, at) => JSON.parse(readFileSync(new URL(`./data/w${b}.json`, import.meta.url)))[at].map(q => b > 39 ? greek(q[0]) : hebrew(...q)).join(' ');
 assert.equal(verse(5, '6:4'), '셰마 이스라엘 아도나이 엘로헤누 아도나이 에하드');

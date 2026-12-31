@@ -3,6 +3,7 @@ import { grammar } from './grammar.js';
 import { BOOKS, GENRES, genreOf } from './psalms.js';
 import { greek, hebrew } from './reading.js';
 import { decode, paginate, parse, regrid, rowsOf, sheets, sound } from './bible.js';
+import { dateText, kindFor, KINDS, newest, newId, sameText, sound as soundSermon } from './sermons.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -19,7 +20,7 @@ function toast(text) {
 const PENS = { ball: ['볼펜', 1], fountain: ['만년필', 1.2], brush: ['붓펜', 1.8], marker: ['형광펜', 7], text: ['글자 칠', 0], rub: ['지우개', 0] }; // name, width factor
 const WIDTHS = [1.6, 2.3, 3.2, 4.4, 6]; // page units
 const INK = ['#14202b', '#c0322b', '#0b5c8a', '#1f7a55', '#7a4a9c', '#b86a00'], PALE = ['#ffd84a', '#8fd0ff', '#ffa9bd', '#a8e08c', '#cdb5ff', '#ffc38a'], MARKS = ['#ffe27a', '#b9e3d0', '#f7c6d2'];
-const prefs = { b: 1, c: 1, top: 0, tool: 'fountain', nibs: {}, backup: 0, own: false, ...JSON.parse(localStorage.getItem('bible-notes') || '{}') };
+const prefs = { b: 1, c: 1, top: 0, tool: 'fountain', nibs: {}, backup: 0, own: false, sermon: '', ...JSON.parse(localStorage.getItem('bible-notes') || '{}') };
 if (!PENS[prefs.tool]) prefs.tool = 'fountain';
 for (const k in PENS) prefs.nibs[k] = { c: 0, w: 1, ...prefs.nibs[k] };
 const savePrefs = () => localStorage.setItem('bible-notes', JSON.stringify(prefs));
@@ -28,10 +29,13 @@ const savePrefs = () => localStorage.setItem('bible-notes', JSON.stringify(prefs
 // ("i/<book>/<page>" in older data, see upgrade),
 // "m/<book>/<chapter>" holds painted text (see paint in touch.js). Notes on the user's own text use "s2/" and "m2/":
 // its lines break elsewhere, so the two sets never mix. The text itself is in the store "bible" under "own".
+// While a sermon is open the same keys end in "/<sermon id>", and "n/<sermon id>" holds its blank sheet, so nothing
+// written for one sermon shows in another or in the reader's own study. The sermons themselves are in the store "sermons".
 const dbReady = new Promise((ok, no) => {
-  const r = indexedDB.open('bible-notes', 2);
-  r.onupgradeneeded = () => { for (const n of ['notes', 'bible']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
-  r.onsuccess = () => ok(r.result);
+  const r = indexedDB.open('bible-notes', 3);
+  r.onupgradeneeded = () => { for (const n of ['notes', 'bible', 'sermons']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
+  r.onblocked = () => toast('다른 창에 열린 필기 성경을 닫아 주세요');
+  r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); };
   r.onerror = () => no(r.error);
 });
 async function db(mode, work, store = 'notes') {
@@ -65,7 +69,7 @@ const get = f => cache[f] ??= json(f).catch(e => { delete cache[f]; throw e; });
 let books, krv, own = null, layoutVersion; // books is the text on the page: krv (built in) or own (from the user's file)
 const refs = []; // verse number in the built-in Bible -> [book, chapter, verse]; the word index counts this way
 const text = (b, c, v) => books[b - 1].ch[c - 1]?.[v - 1] ?? '(이 본문에는 없는 절이에요)';
-const kindOf = k => k.split('/')[0], onOwn = k => kindOf(k).endsWith('2'), shownNotes = () => [...noted].filter(k => onOwn(k) === (books === own));
+const kindOf = k => k.split('/')[0], onOwn = k => kindOf(k).endsWith('2'), shownNotes = () => [...noted].filter(k => k.split('/').length === 3 && onOwn(k) === (books === own)); // the reader's own study only
 const OWN = '개역개정';
 const unit = b => b === 19 ? '편' : '장';
 const name = (b, c, v) => `${books[b - 1].n} ${v ? `${c}:${v}` : c + unit(b)}`;
@@ -78,19 +82,24 @@ let view = { land: false, aw: 1, ah: 1, vh: 1, s: 1, x: 0 }, near = null, sheet 
 const scale = () => view.s * (near?.z || 1), shift = () => near ? near.x + near.z * view.x : view.x;
 function layout(move) {
   const app = $('app'), W = app.clientWidth, H = app.clientHeight, land = W > H, aw = W, ah = H;
-  const s = Math.min(1.25, (land ? aw - 320 : aw) / PW), open = !!sheet, low = Math.round(ah * 0.48);
+  const on = !!sermon, open = !!sheet, wide = on ? NW : PW; // a sermon hides the margin: its own sheet takes that place
+  const s = Math.min(1.25, (on ? (land ? aw / 2 : aw) : land ? aw - 320 : aw) / wide);
+  const low = Math.round(ah * (on ? 0.58 : 0.48)), sw = on && land ? NW * s : aw, sh = on && !land ? ah - low : ah;
   app.className = land ? 'land' : 'port';
-  app.style.setProperty('--lift', (open && !land ? low : 0) + 'px');
+  app.style.setProperty('--lift', ((open || on) && !land ? low : 0) + 'px');
   if (drawerOpen) push($('drawer').offsetWidth);
-  view = { land, aw, ah, vh: open && !land ? ah - low : ah, s, x: land && open ? 0 : (aw - PW * s) / 2 };
-  Object.assign($('stage').style, { left: 0, top: 0, width: aw + 'px', height: ah + 'px' });
+  view = { land, aw: sw, ah: sh, vh: open && !land ? ah - low : sh, s, x: land && (open || on) ? 0 : (aw - wide * s) / 2 };
+  Object.assign($('stage').style, { left: 0, top: 0, width: sw + 'px', height: sh + 'px' });
   app.style.setProperty('--aside', 1 - (view.x + 24 * view.s) / $('drawer').offsetWidth); // the empty left margin goes under the drawer
-  app.style.setProperty('--cover', (land && open ? aw - PW * s : 0) + 'px');
+  app.style.setProperty('--cover', (land && open && !on ? aw - PW * s : 0) + 'px');
   $('pan').hidden = !open;
-  Object.assign($('pan').style, land
-    ? { left: PW * s + 'px', right: 0, top: 0, bottom: 0, height: 'auto', borderLeft: '1px solid var(--line)', borderTop: 0 }
+  $('note').hidden = !on;
+  for (const id of ['pan', 'note']) Object.assign($(id).style, land
+    ? { left: wide * s + 'px', right: 0, top: 0, bottom: 0, height: 'auto', borderLeft: '1px solid var(--line)', borderTop: 0 }
     : { left: 0, right: 0, top: 'auto', bottom: 0, height: low + 'px', borderLeft: 0, borderTop: '1px solid var(--line)' });
   place(move);
+  Object.assign(pad, { s: (land ? aw - sw : aw) / NW, vh: (land ? ah : low) - HEAD });
+  if (on) placeNote();
 }
 function place(move) {
   const S = scale(), seen = view.vh / S;
@@ -118,7 +127,8 @@ $('fitBtn').onclick = () => { near = null; place(true); };
 // ---------- the page ----------
 let lineEls = []; // {row, c, v, a, z, el} for every line of text on the page
 const suffix = () => books === own ? '2' : '';
-const inkKey = () => `s${suffix()}/${prefs.b}/${prefs.c}`, markKey = c => `m${suffix()}/${prefs.b}/${c}`;
+const tag = () => sermon ? '/' + sermon.id : '';
+const inkKey = () => `s${suffix()}/${prefs.b}/${prefs.c}${tag()}`, markKey = c => `m${suffix()}/${prefs.b}/${c}${tag()}`, noteKey = () => 'n' + tag();
 function drawPage(slide = 0) {
   const page = books[prefs.b - 1].q[prefs.c - 1], box = $('lines');
   box.replaceChildren();
@@ -180,7 +190,7 @@ function shape(e, s) {
   return e;
 }
 const inkEls = new WeakMap(); // stroke -> its path
-const addInk = s => { const e = shape(svg('path'), s); inkEls.set(s, e); $(s.t === 'marker' ? 'gm' : 'gi').append(e); return e; };
+const addInk = (s, note) => { const e = shape(svg('path'), s); inkEls.set(s, e); $((note ? 'n' : '') + (s.t === 'marker' ? 'gm' : 'gi')).append(e); return e; };
 function drawInk() {
   $('gm').replaceChildren();
   $('gi').replaceChildren();
@@ -220,6 +230,97 @@ let away = null;
 function leave() { away ||= { b: prefs.b, c: prefs.c, top: prefs.top, label: name(prefs.b, prefs.c) }; showBack(); }
 function showBack() { $('back').hidden = !away; if (away) $('back').textContent = `‹ ${away.label}`; if (away) $('back').setAttribute('aria-label', away.label + '으로 돌아가기'); }
 $('back').onclick = () => { Object.assign(prefs, { b: away.b, c: away.c, top: away.top }); stopScroll(); away = null; target = sheet && prefs.b === sheet.b ? { c: sheet.c, v: sheet.v } : null; near = null; showBack(); closeOver(); drawPage(); layout(); };
+
+// ---------- the sheet of a sermon ----------
+// Always NW units wide and as long as the writing on it, so it looks the same however the tablet is held.
+const NW = 640, HEAD = 52; // HEAD: CSS px of the bar above the sheet
+let sermon = null, sermons = []; // the one that is open, and all of them
+const pad = { s: 1, vh: 1, top: 0, high: 0, end: 0 }; // end: the lowest point of the writing
+const toNote = (X, Y) => [X / pad.s, Y / pad.s + pad.top];
+function measureNote() {
+  let end = 0;
+  for (const s of notes.get(noteKey()) || []) for (let i = 1; i < s.p.length; i += 2) end = Math.max(end, s.p[i]);
+  pad.end = end;
+}
+function placeNote() {
+  const seen = pad.vh / pad.s;
+  pad.high = Math.max(seen, pad.end + seen * 0.8); // there is always room below the last line
+  pad.top = clamp(pad.top, 0, pad.high - seen);
+  $('npage').style.height = pad.high + 'px';
+  $('npage').style.transform = `translateY(${-pad.top * pad.s}px) scale(${pad.s})`;
+  $('nbar').hidden = seen >= pad.high;
+  Object.assign($('nbar').style, { top: pad.top / pad.high * pad.vh + 'px', height: seen / pad.high * pad.vh + 'px' });
+}
+function pullNote(dy) { const was = pad.top; pad.top -= dy / pad.s; placeNote(); return pad.top !== was; }
+function drawNote() {
+  $('ngm').replaceChildren();
+  $('ngi').replaceChildren();
+  if (!sermon) return;
+  for (const s of notes.get(noteKey()) || []) addInk(s, true);
+  measureNote();
+  placeNote();
+}
+const verses = r => r.v1 ? `:${r.v1}${r.v2 > r.v1 ? '-' + r.v2 : ''}` : '';
+const passage = r => r.v1 ? `${books[r.b - 1].n} ${r.c}${verses(r)}` : name(r.b, r.c);
+const today = () => new Date().toLocaleDateString('sv');
+function drawHead() {
+  const [, m, d] = sermon.date.split('-').map(Number);
+  $('nday').textContent = `${m}/${d} ${sermon.kind}`;
+  $('nhome').textContent = passage(sermon);
+  $('nname').textContent = [sermon.title, sermon.who].filter(Boolean).join(' · ');
+}
+async function openSermon(r, end) { // null goes back to the reader's own study; end: show where the writing stopped
+  await load('n/' + (r?.id || '')); // before anything can be written on it
+  sermon = r;
+  prefs.sermon = r?.id || '';
+  undos.length = 0;
+  sheet = target = near = away = null;
+  showBack();
+  stopScroll();
+  closeOver();
+  Object.assign(pad, { top: end ? 1e9 : 0, end: 0 });
+  if (r) { drawHead(); goHome(); } else { drawPage(); layout(); }
+  drawNote();
+  if (end) { pad.top = 1e9; placeNote(); }
+  drawTools();
+}
+const goHome = () => go(sermon.b, sermon.c, sermon.v1 || 1, sermon.v1 > 1);
+$('nhome').onclick = () => { away = null; showBack(); sheet = null; goHome(); };
+$('nedit').onclick = () => editSermon({ ...sermon });
+$('nshut').onclick = () => openSermon(null).catch(lost);
+const lost = e => { console.error(e); toast('설교 필기를 열지 못했어요. 앱을 다시 열어 주세요'); };
+let slideNote = null; // one finger moving the sheet
+function onNote(e) {
+  const type = { pointerdown: 'down', pointermove: 'move', pointerup: 'up', pointercancel: 'cancel' }[e.type];
+  const o = $('nstage').getBoundingClientRect(), X = e.clientX - o.left, Y = e.clientY - o.top;
+  if (type === 'down') showTools(false);
+  if (type === 'down' && drawerOpen) { dead = e.pointerId; slide(false); }
+  if (e.pointerId === dead) { if (type === 'up' || type === 'cancel') dead = null; return; }
+  if (e.pointerType !== 'touch') {
+    if (e.pointerType === 'pen') { penAt = e.timeStamp; stopScroll(); slideNote = null; }
+    if (type === 'down' && !cur) { try { $('nstage').setPointerCapture(e.pointerId); } catch {} startPen(e, X, Y, true); }
+    else if (cur?.id === e.pointerId) type === 'move' ? movePen(e, X, Y) : endPen(e, false);
+    return;
+  }
+  const palm = cur || e.timeStamp - penAt < LIMITS.penGuard || Math.max(e.width, e.height) > filter.opts.maxSize;
+  if (type === 'down') { stopScroll(); slideNote = palm || slideNote ? null : { id: e.pointerId, y0: Y, y: Y, on: false, v: 0, t: e.timeStamp }; return; }
+  const q = slideNote;
+  if (q?.id !== e.pointerId) return;
+  if (palm) { slideNote = null; return; }
+  if (type !== 'move') {
+    slideNote = null;
+    if (q.on && type === 'up' && e.timeStamp - q.t < 80) fling(q.v, pullNote);
+    return;
+  }
+  if (!q.on && Math.abs(Y - q.y0) <= LIMITS.move) return;
+  q.on = true;
+  q.v = 0.7 * (Y - q.y) / Math.max(1, e.timeStamp - q.t) + 0.3 * q.v;
+  q.t = e.timeStamp;
+  pullNote(Y - q.y);
+  q.y = Y;
+}
+for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) $('nstage').addEventListener(t, onNote);
+$('nstage').addEventListener('wheel', e => { if (e.ctrlKey || cur) return; stopScroll(); pullNote(-e.deltaY * (e.deltaMode ? 40 : 1)); }, { passive: true });
 
 // ---------- original words ----------
 const short = e => e[3].split(',')[0] || (e[2].split(/[;,(]/)[0].trim() || e[2]);
@@ -304,17 +405,18 @@ function between(a, b, k) { // verse ranges from one character to another
   }
   return out;
 }
-function startPen(e, X, Y) {
+function startPen(e, X, Y, note = false) { // note: on the sheet of the sermon, not on the text
   const side = e.button === 2 || e.button === 5; // the S Pen's side button erases
-  const t = side ? 'rub' : prefs.tool, { c, w } = prefs.nibs[t], key = inkKey();
-  if (!notes.has(key) || !notes.has(markKey(prefs.c))) return; // still reading what is there
-  cur = { id: e.pointerId, t, c, w, key, p: [], f: [], X, Y, t0: e.timeStamp, moved: false, old: notes.get(key), n: e.target.closest?.('.n') };
+  const t = side ? 'rub' : prefs.tool, { c, w } = prefs.nibs[t], key = note ? noteKey() : inkKey();
+  if (note && t === 'text') return toast('글자 칠은 본문에서만 돼요. 다른 펜을 골라 주세요');
+  if (!notes.has(key) || !note && !notes.has(markKey(prefs.c))) return; // still reading what is there
+  cur = { id: e.pointerId, note, t, c, w, key, p: [], f: [], X, Y, t0: e.timeStamp, moved: false, old: notes.get(key), n: e.target.closest?.('.n') };
   if (t === 'text') cur.from = charAt(...toPage(X, Y), X);
   if (t === 'rub') cur.marks = new Map();
   movePen(e, X, Y);
 }
 function movePen(e, X, Y) {
-  const o = $('stage').getBoundingClientRect(), more = e.type === 'pointermove' && e.getCoalescedEvents?.() || [];
+  const o = $(cur.note ? 'nstage' : 'stage').getBoundingClientRect(), S = cur.note ? pad.s : scale(), more = e.type === 'pointermove' && e.getCoalescedEvents?.() || [];
   if (Math.hypot(X - cur.X, Y - cur.Y) > LIMITS.move) cur.moved = true;
   if (cur.t === 'text') {
     if (!cur.moved) return;
@@ -322,20 +424,21 @@ function movePen(e, X, Y) {
     return drawMarks(cur.sel);
   }
   for (const q of more.length ? more : [e]) {
-    const [x, y] = toPage(q.clientX - o.left, q.clientY - o.top);
+    const [x, y] = (cur.note ? toNote : toPage)(q.clientX - o.left, q.clientY - o.top);
     if (cur.t === 'rub') rub(x, y, q.clientX - o.left);
-    else if (!cur.p.length || Math.hypot(x - cur.p.at(-2), y - cur.p.at(-1)) * scale() >= 1) {
+    else if (!cur.p.length || Math.hypot(x - cur.p.at(-2), y - cur.p.at(-1)) * S >= 1) {
       cur.p.push(+x.toFixed(1), +y.toFixed(1));
       cur.f.push(+(e.pointerType === 'pen' ? q.pressure || cur.f.at(-1) || 0.3 : 0.4).toFixed(2));
     }
   }
-  if (cur.t !== 'rub') cur.el ? shape(cur.el, cur) : cur.el = addInk(cur);
+  if (cur.t !== 'rub') cur.el ? shape(cur.el, cur) : cur.el = addInk(cur, cur.note);
 }
 function rub(x, y, X) {
   const [px, py] = cur.at || [x, y], n = Math.ceil(Math.hypot(x - px, y - py) / 8) || 1; // a fast pen skips; rub the whole way
   cur.at = [x, y];
   const now = notes.get(cur.key), left = now.filter(s => { for (let i = 1; i <= n; i++) if (rubs(s.p, px + (x - px) * i / n, py + (y - py) * i / n, 9 + lineWidth(s) / 2)) return false; return true; });
   if (left.length < now.length) { const stay = new Set(left); for (const s of now) if (!stay.has(s)) inkEls.get(s)?.remove(); notes.set(cur.key, left); }
+  if (cur.note) return;
   const line = lineEls.find(q => q.row === Math.floor(y / ROW));
   if (!line || x < 84 || x > 610 || !cur.moved && cur.n) return;
   const hit = charAt(x, y, X), key = markKey(line.c), list = notes.get(key);
@@ -346,7 +449,7 @@ function rub(x, y, X) {
   drawMarks();
 }
 function endPen(e, tap) {
-  const { t, c, w, p, f, n, el, old, key, marks, sel } = cur;
+  const { t, c, w, p, f, n, el, old, key, marks, sel, note } = cur;
   const words = n && tap;
   cur = null;
   if (t === 'rub') {
@@ -362,6 +465,7 @@ function endPen(e, tap) {
     drawMarks();
   } else if (words) el.remove();
   else { const s = { t, c, w, p, f }; inkEls.set(s, el); change(key, [...old, s]); }
+  if (note) { measureNote(); placeNote(); }
   if (words) openWords(prefs.b, +n.dataset.c, +n.dataset.v).catch(failed);
 }
 function undo() {
@@ -369,6 +473,7 @@ function undo() {
   if (!last) return;
   const [key, list] = last, [, b, n] = key.split('/');
   put(key, list);
+  if (key[0] === 'n') return drawNote(), drawTools();
   if (+b !== prefs.b || +n !== prefs.c) toast('다른 장에 쓴 것을 되돌렸어요');
   drawMarks();
   drawInk();
@@ -430,6 +535,11 @@ let pinch = null, pinched = false, penAt = -Infinity;
 // never moves it: nothing scrolls while the pen is near.
 let drag = null, glide = 0, pulling = null; // pulling: where the finger was when the drawer started to come out
 const stopScroll = () => { cancelAnimationFrame(glide); drag = null; };
+function fling(v, move) { // v: px per ms; goes on until it is slow or move() reports the end of the sheet
+  let t = performance.now();
+  const step = now => { const d = Math.min(40, now - t); t = now; v *= Math.exp(-d / 325); if (Math.abs(v) > 0.03 && move(v * d)) glide = requestAnimationFrame(step); };
+  glide = requestAnimationFrame(step);
+}
 function pull(dx, dy) { // moves the page by screen pixels
   if (near) near.x = clamp(near.x + dx, view.aw * (1 - near.z), 0);
   const was = prefs.top;
@@ -481,9 +591,7 @@ function onFingers(e, type, X, Y) {
     tips.delete(e.pointerId);
     pinch = null;
     if (drag?.on && type === 'up' && e.timeStamp - drag.t < 80) {
-      let v = drag.v, t = performance.now();
-      const step = now => { const d = Math.min(40, now - t); t = now; v *= Math.exp(-d / 325); if (Math.abs(v) > 0.03 && pull(0, v * d)) glide = requestAnimationFrame(step); };
-      glide = requestAnimationFrame(step);
+      fling(drag.v, d => pull(0, d));
     }
     drag = null;
     return;
@@ -563,10 +671,10 @@ $('stage').addEventListener('wheel', e => {
   pull(-e.deltaX * k, -e.deltaY * k);
 }, { passive: true });
 $('lines').onclick = e => { const n = e.target.closest('.n'); if (n && !e.detail) openWords(prefs.b, +n.dataset.c, +n.dataset.v).catch(failed); }; // keyboard only; touch and pen come through onPointer
-$('app').addEventListener('contextmenu', e => { if (e.target.id !== 'word') e.preventDefault(); });
+$('app').addEventListener('contextmenu', e => { if (!e.target.matches?.('input')) e.preventDefault(); });
 addEventListener('keydown', e => {
   if (e.key === 'Escape') drawerOpen ? slide(false) : over ? closeOver() : sheet && closeWords();
-  if (e.target.id === 'word') return;
+  if (e.target.matches?.('input, select')) return;
   if (over || drawerOpen) return;
   if (e.key === 'ArrowRight') turn(1);
   if (e.key === 'ArrowLeft') turn(-1);
@@ -577,7 +685,7 @@ addEventListener('keydown', e => {
 
 // ---------- choosing, searching, backup ----------
 let over = '', genre = '', query = '', found = [], shown = 50, flat;
-function openOver(what) { slide(false); over = what; showTools(false); $('overbar').hidden = $('over').hidden = false; $('overname').textContent = { find: '찾기', menu: '메뉴', psalms: '시편 분류', text: '본문 불러오기' }[what]; $('over').scrollTop = 0; drawNib(false); drawOver(); }
+function openOver(what) { slide(false); over = what; showTools(false); $('overbar').hidden = $('over').hidden = false; $('overname').textContent = { find: '찾기', menu: '메뉴', psalms: '시편 분류', text: '본문 불러오기', sermons: '설교', sermon: form?.fresh ? '새 설교' : '설교 정보' }[what]; $('over').scrollTop = 0; drawNib(false); drawOver(); }
 function closeOver() { over = ''; $('overbar').hidden = $('over').hidden = true; document.activeElement?.blur(); }
 $('grip').onclick = () => slide(!drawerOpen);
 $('shut').onclick = closeOver;
@@ -599,15 +707,31 @@ function drawOver() {
     }
     search();
   } else if (over === 'menu') {
-    const n = noted.size, last = prefs.backup ? new Date(prefs.backup).toLocaleDateString('ko-KR') : '없음';
+    const n = noted.size + sermons.length, last = prefs.backup ? new Date(prefs.backup).toLocaleDateString('ko-KR') : '없음';
     box.innerHTML = `<div class="menu"><h3>본문</h3><p>지금 본문: ${books === own ? OWN + ' (내 파일)' : '개역한글'}. ${own ? '필기는 본문마다 따로 저장돼요.' : `가지고 있는 ${OWN} 파일(txt, csv)을 불러오면 기본 본문으로 써요. 파일은 이 탭에만 저장되고 인터넷에 올라가지 않아요.`}</p>
       <div class="row">${own ? `<button data-swap>${books === own ? '개역한글로' : OWN + '으로'} 보기</button>` : ''}<button data-text>${own ? '다른 파일 불러오기' : OWN + ' 파일 불러오기'}</button></div>
       <h3>백업</h3><p>필기와 색칠은 이 탭에만 저장돼요. 앱이나 Chrome 데이터를 지우면 함께 사라지니 가끔 파일로 남겨 주세요.</p>
       <div class="row"><button data-save ${n ? '' : 'disabled'}>백업 파일 만들기</button><button data-load>백업 가져오기</button></div><p class="quiet">마지막 백업: ${last}. 가져오기는 지금 필기에 더하기만 하고 지우지 않아요.${own ? ` 백업 파일에는 ${OWN} 본문도 들어 있으니 다른 사람에게 보내지 마세요.` : ''}</p>
-      <h3>쓰는 법</h3><p>펜은 쓰고, 손가락으로 위아래로 밀면 스크롤, 본문 위에서 옆으로 밀면 앞뒤 장으로 가요. 갈 장의 이름이 진해졌을 때 떼면 넘어가고, 되돌아오면 취소돼요. 왼쪽 끝에서 오른쪽으로 밀거나 끝에 있는 회색 손잡이를 누르면 책, 장, 절, 찾기, 메뉴가 나와요. 키보드는 화살표로 움직여요. 절 번호를 누르면 원어가 열려요. 두 손가락으로 벌리면 커져요. 왼쪽 아래 펜을 누르면 필기 도구가 나와요. 고른 펜을 한 번 더 누르면 굵기를 바꿀 수 있어요.</p>
+      <h3>쓰는 법</h3><p>펜은 쓰고, 손가락으로 위아래로 밀면 스크롤, 본문 위에서 옆으로 밀면 앞뒤 장으로 가요. 갈 장의 이름이 진해졌을 때 떼면 넘어가고, 되돌아오면 취소돼요. 왼쪽 끝에서 오른쪽으로 밀거나 끝에 있는 회색 손잡이를 누르면 책, 장, 절, 찾기, 메뉴가 나와요. 키보드는 화살표로 움직여요. <b>설교</b>를 누르면 설교마다 따로 필기할 수 있어요. 절 번호를 누르면 원어가 열려요. 두 손가락으로 벌리면 커져요. 왼쪽 아래 펜을 누르면 필기 도구가 나와요. 고른 펜을 한 번 더 누르면 굵기를 바꿀 수 있어요.</p>
       <h3>자료</h3><p class="quiet">본문: 성경전서 개역한글판 (대한성서공회, 1961). 시편 표제는 한글 본문에 들어 있지 않아 원어 칸에서만 보여요.<br>
       히브리어: Westminster Leningrad Codex, 문법 표시는 Open Scriptures Hebrew Bible (CC BY 4.0).<br>헬라어: Robinson-Pierpont 비잔틴 본문 (2018). 개역한글이 따른 본문과 다른 곳이 있어요.<br>
       사전: Strong's Dictionaries, Open Scriptures (CC BY-SA). 짧은 한국어 뜻은 AI 번역이라 틀릴 수 있어요. 한글 발음은 규칙으로 만든 신학교식 읽기예요(히브리어는 ב를 늘 ㅂ으로, 헬라어는 에라스무스식). 실제 발음과 조금 다르고, 드물게 틀릴 수 있어요. 같은 조건(CC BY-SA)으로 나눠요.<br>절 맞춤: Copenhagen Alliance (CC BY-SA 4.0). 모음: crizin/bible-db.<br>글꼴: IBM Plex Sans KR, Noto Serif (SIL OFL 1.1).</p></div>`;
+  } else if (over === 'sermons') {
+    box.innerHTML = `<div class="menu"><div class="row"><button data-new>새 설교</button><button data-here aria-pressed="${hereOnly}">${name(prefs.b, prefs.c)}만 보기</button></div>
+      <input id="sfind" class="field" type="search" autocomplete="off" aria-label="설교 찾기" placeholder="제목, 설교자, 본문, 날짜로 찾기"><div id="slist"></div></div>`;
+    $('sfind').oninput = listSermons;
+    listSermons();
+  } else if (over === 'sermon') {
+    const f = form, who = [...new Set(newest(sermons).map(r => r.who).filter(Boolean))].slice(0, 6);
+    box.innerHTML = `<div class="menu form"><label>날짜<input id="fdate" class="field" type="date" value="${f.date}"></label><div id="fpass" class="row"></div><div id="fsame"></div><div id="fkinds" class="row"></div>
+      <label>제목 (나중에 적어도 돼요)<input id="ftitle" class="field" maxlength="200" autocomplete="off" value="${esc(f.title)}"></label>
+      <label>설교자<input id="fwho" class="field" maxlength="200" autocomplete="off" value="${esc(f.who)}"></label>
+      ${who.length ? `<div class="row">${who.map(w => `<button class="chip" data-who="${esc(w)}">${esc(w)}</button>`).join('')}</div>` : ''}
+      <div class="row main"><button data-begin>${f.fresh ? '필기 시작' : '저장'}</button>${f.fresh ? '' : '<button data-drop>이 설교 지우기</button>'}</div></div>`;
+    $('fdate').onchange = () => { if (!$('fdate').value) return; f.date = $('fdate').value; if (f.auto) f.kind = kindFor(f.date); fillForm(); };
+    $('ftitle').oninput = () => { f.title = $('ftitle').value; };
+    $('fwho').oninput = () => { f.who = $('fwho').value; };
+    fillForm();
   } else if (over === 'text') {
     const q = pending, some = (list, title) => list.length ? `<h3>${title} ${list.length.toLocaleString()}개</h3><p class="quiet">${list.slice(0, 8).map(t => esc(t.slice(0, 80))).join('<br>')}${list.length > 8 ? '<br>…' : ''}</p>` : '';
     const bad = q.gone.length > 0 || q.twice.length > 0, like = q.same / q.count;
@@ -617,6 +741,51 @@ function drawOver() {
       <div class="row">${bad ? '' : '<button data-keep>이 본문으로 쓰기</button>'}<button data-cancel>취소</button></div>
       ${some(q.gone, '없는 장')}${some(q.twice, '내용이 다르게 두 번 나온 절')}${some(q.odd, '읽지 못한 줄')}${some(q.empty, '비어 있어 (없음)으로 채운 절')}${some(q.uneven, '절 수가 다른 장')}</div>`;
   }
+}
+
+// ---------- the list of sermons ----------
+let form = null, hereOnly = false; // form: the sermon being described; fresh: not saved yet, auto: the kind follows the date
+const sermonItem = r => `<button class="item" data-open="${r.id}"><b>${dateText(r.date)} ${r.kind} · ${passage(r)}</b>${esc([r.title || '제목 없음', r.who].filter(Boolean).join(' · '))}</button>`;
+function listSermons() {
+  const q = $('sfind').value.replace(/\s/g, ''), list = newest(sermons).filter(r => (!hereOnly || r.b === prefs.b && r.c === prefs.c)
+    && [r.date, dateText(r.date), passage(r), books[r.b - 1].s + r.c + verses(r), r.title, r.who, r.kind].some(t => t.replace(/\s/g, '').includes(q)));
+  $('slist').innerHTML = list.map(sermonItem).join('') || `<p class="quiet">${sermons.length ? '맞는 설교가 없어요.' : '아직 설교 필기가 없어요. 같은 본문이라도 설교마다 새 종이에 따로 저장돼요.'}</p>`;
+}
+function editSermon(r) {
+  form = r || { id: newId(), date: today(), b: prefs.b, c: prefs.c, v1: 0, v2: 0, title: '', who: '', kind: kindFor(today()), fresh: true, auto: true };
+  openOver('sermon');
+}
+function fillForm() {
+  const f = form, count = books[f.b - 1].ch[f.c - 1].length, some = (n, on, u) => Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${i + 1 === on ? 'selected' : ''}>${i + 1}${u}</option>`).join('');
+  const box = (id, label, html) => `<select id="${id}" class="field" aria-label="${label}">${html}</select>`;
+  $('fpass').innerHTML = box('fb', '책', books.map((k, i) => `<option value="${i + 1}" ${i + 1 === f.b ? 'selected' : ''}>${k.n}</option>`).join('')) + box('fc', '장', some(books[f.b - 1].ch.length, f.c, unit(f.b)))
+    + box('fv1', '시작 절', `<option value="0">전체</option>` + some(count, f.v1, '절부터')) + (f.v1 ? box('fv2', '끝 절', some(count, f.v2, '절까지')) : '');
+  for (const [id, set] of [['fb', n => ({ b: n, c: 1, v1: 0, v2: 0 })], ['fc', n => ({ c: n, v1: 0, v2: 0 })], ['fv1', n => ({ v1: n, v2: n && Math.max(n, f.v2 || count) })], ['fv2', n => ({ v2: n, v1: Math.min(f.v1, n) })]])
+    if ($(id)) $(id).onchange = e => { Object.assign(f, set(+e.target.value)); fillForm(); $(id)?.focus(); };
+  const same = newest(sermons).filter(r => r.id !== f.id && sameText(r, f));
+  $('fsame').innerHTML = same.length ? `<h3>이 본문으로 들은 설교 ${same.length}번</h3>${same.slice(0, 5).map(sermonItem).join('')}${f.fresh ? '<p class="quiet">누르면 예전 필기가 열려요. 필기 시작을 누르면 새 종이에 따로 써요.</p>' : ''}` : '';
+  $('fkinds').innerHTML = KINDS.map(k => `<button class="chip" data-kind="${k}" aria-pressed="${k === f.kind}">${k}</button>`).join('');
+}
+async function keepSermon() {
+  const { fresh, auto, ...r } = form;
+  Object.assign(r, { title: r.title.trim(), who: r.who.trim() });
+  await db('readwrite', s => s.put(r, r.id), 'sermons');
+  sermons = [...sermons.filter(q => q.id !== r.id), r];
+  if (fresh) return openSermon(r);
+  sermon = r;
+  drawHead();
+  closeOver();
+}
+async function dropSermon(r) {
+  if (!confirm(`${dateText(r.date)} ${passage(r)} 설교와 그 필기를 모두 지울까요? 되돌릴 수 없어요.`)) return;
+  const tx = (await dbReady).transaction(['sermons', 'notes'], 'readwrite'), gone = [...noted].filter(k => k.endsWith('/' + r.id));
+  tx.objectStore('sermons').delete(r.id);
+  for (const k of gone) tx.objectStore('notes').delete(k);
+  await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = tx.onabort = () => no(tx.error); });
+  for (const k of gone) { notes.delete(k); noted.delete(k); }
+  sermons = sermons.filter(q => q.id !== r.id);
+  await openSermon(null);
+  toast('설교 필기를 지웠어요');
 }
 
 // ---------- the user's own text ----------
@@ -704,6 +873,7 @@ $('drawer').onclick = e => {
   if (!d) return;
   if (t.id === 'find') { openOver('find'); return $('word').focus(); }
   if (t.id === 'menu') return openOver('menu');
+  if (t.id === 'sermons') { hereOnly = false; return openOver('sermons'); }
   if (t.id === 'genres') { genre = ''; return openOver('psalms'); }
   const visit = (v, show) => { sheet = away = null; showBack(); go(pick.b, pick.c, v, show); };
   if ('k' in d) {
@@ -751,6 +921,13 @@ function search() {
 $('over').onclick = e => {
   const d = e.target.closest('button')?.dataset;
   if (!d) return;
+  if ('new' in d) return editSermon();
+  if ('here' in d) { hereOnly = !hereOnly; return drawOver(); }
+  if (d.open) return void openSermon(sermons.find(r => r.id === d.open)).catch(lost);
+  if (d.kind) { form.kind = form.kind === d.kind ? '' : d.kind; form.auto = false; return fillForm(); }
+  if (d.who) { form.who = $('fwho').value = d.who; return; }
+  if ('begin' in d) return void keepSermon().catch(err => { console.error(err); toast('설교를 저장하지 못했어요. 저장 공간을 확인해 주세요'); });
+  if ('drop' in d) return void dropSermon(sermon).catch(err => { console.error(err); toast('지우지 못했어요'); });
   if (d.g) { genre = genre === d.g ? '' : d.g; return drawOver(); }
   if (d.c) { sheet = null; away = null; showBack(); closeOver(); return go(19, +d.c, 1, false); }
   if ('more' in d) { shown += 100; return search(); }
@@ -765,7 +942,7 @@ $('over').onclick = e => {
 async function save() {
   const [keys, values] = await Promise.all([db('readonly', s => s.getAllKeys()), db('readonly', s => s.getAll())]);
   const day = new Date().toLocaleDateString('sv'), a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'bible-notes', layout: layoutVersion, own: own?.map(k => ({ ch: k.ch, p: k.p })), notes: Object.fromEntries(keys.map((k, i) => [k, values[i]])) })], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'bible-notes', layout: layoutVersion, own: own?.map(k => ({ ch: k.ch, p: k.p })), sermons, notes: Object.fromEntries(keys.map((k, i) => [k, values[i]])) })], { type: 'application/json' }));
   a.download = `필기성경-백업-${day}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -774,26 +951,40 @@ async function save() {
   drawOver();
   toast('백업 파일을 다운로드 폴더에 저장했어요');
 }
-function valid(key, list, mine) { // a backup is a file from outside: check it before it goes into storage
+// A backup is a file from outside: check it before it goes into storage. shaped() says whether an entry can be handwriting
+// or paint at all; fitting() keeps what has a place here, which depends on the text and the sermons.
+function shaped(key, list) {
   const num = x => typeof x === 'number' && isFinite(x), whole = (x, n) => Number.isInteger(x) && x >= 0 && x < n;
-  const m = /^([ims])(2?)\/(\d+)\/(\d+)$/.exec(key), b = m && (m[2] ? mine : krv)?.[m[3] - 1];
-  if (!b || !Array.isArray(list)) return false;
-  if (m[1] !== 'm') return !!(m[1] === 'i' ? b.p[m[4]] : b.ch[m[4] - 1]) && list.every(s => s && ['ball', 'fountain', 'brush', 'marker'].includes(s.t) && whole(s.c, 6) && whole(s.w, 5) && Array.isArray(s.p) && Array.isArray(s.f) && s.f.length > 0 && s.p.length === s.f.length * 2 && s.p.every(num) && s.f.every(num));
-  const ch = b.ch[m[4] - 1];
-  return !!ch && list.every(q => q && ch[q.v - 1] && whole(q.s, 999) && whole(q.e, 999) && q.s < q.e && [1, 2, 3].includes(q.k));
+  if (!/^([sm]2?\/\d+\/\d+(\/[a-z0-9]{6,24})?|i2?\/\d+\/\d+|n\/[a-z0-9]{6,24})$/.test(key) || !Array.isArray(list)) return false;
+  if (key[0] === 'm') return list.every(q => q && whole(q.v, 999) && whole(q.s, 999) && whole(q.e, 999) && q.s < q.e && [1, 2, 3].includes(q.k));
+  return list.every(s => s && ['ball', 'fountain', 'brush', 'marker'].includes(s.t) && whole(s.c, 6) && whole(s.w, 5) && Array.isArray(s.p) && Array.isArray(s.f) && s.f.length > 0 && s.p.length === s.f.length * 2 && s.p.every(num) && s.f.every(num));
+}
+function fitting(key, list, mine, ids) {
+  const [kind, b, c, id] = key.split('/'), k = (onOwn(key) ? mine : krv)?.[b - 1];
+  if (kind === 'n') return ids.has(b) ? list : [];
+  if (!k || id && !ids.has(id)) return [];
+  if (kind[0] === 'i') return k.p[c] ? list : [];
+  return !k.ch[c - 1] ? [] : kind[0] === 's' ? list : list.filter(q => k.ch[c - 1][q.v - 1]);
 }
 $('file').onchange = async () => {
   const file = $('file').files[0];
   $('file').value = '';
   if (!file) return;
   try {
-    const d = JSON.parse(await file.text());
-    if (d.app !== 'bible-notes' || d.layout !== layoutVersion || d.own && !sound(d.own, krv) || !Object.entries(d.notes).every(([k, l]) => valid(k, l, d.own))) return toast('이 앱의 백업 파일이 아니거나 파일이 손상됐어요');
-    if (d.own && own && JSON.stringify(d.own) !== JSON.stringify(own.map(k => ({ ch: k.ch, p: k.p })))) return toast(`백업에 든 ${OWN} 본문이 지금 본문과 달라서 가져오지 않았어요`);
+    const d = JSON.parse(await file.text()), came = d.sermons || [];
+    if (d.app !== 'bible-notes' || d.layout !== layoutVersion || d.own && !sound(d.own, krv) || !Array.isArray(came) || !came.every(r => soundSermon(r, krv))
+      || !Object.entries(d.notes).every(([k, l]) => shaped(k, l))) return toast('이 앱의 백업 파일이 아니거나 파일이 손상됐어요');
     if (d.own && !own) { await setOwn(d.own); useText(true); }
-    for (const [k, list] of Object.entries(d.notes).flatMap(([k, l]) => k[0] === 'i' ? upgrade(k, l) : [[k, l]])) {
+    const other = d.own && JSON.stringify(d.own) !== JSON.stringify(own.map(k => ({ ch: k.ch, p: k.p }))); // its lines break elsewhere
+    const fresh = came.filter(r => !sermons.some(q => q.id === r.id)).map(({ id, date, b, c, v1, v2, title, who, kind }) => ({ id, date, b, c, v1, v2, title, who, kind }));
+    if (fresh.length) await db('readwrite', s => { for (const r of fresh) s.put(r, r.id); }, 'sermons');
+    sermons = [...sermons, ...fresh];
+    const ids = new Set(sermons.map(r => r.id));
+    let left = 0;
+    const fit = Object.entries(d.notes).map(([k, l]) => { const ok = fitting(k, l, d.own && !other ? own : null, ids); left += l.length - ok.length; return [k, ok]; }).filter(([, l]) => l.length);
+    for (const [k, list] of fit.flatMap(([k, l]) => k[0] === 'i' ? upgrade(k, l) : [[k, l]])) {
       let now = await load(k);
-      if (k[0] === 's') now = merge(now, list);
+      if (k[0] !== 'm') now = merge(now, list);
       else for (const q of list) if (!now.some(m => m.v === q.v && m.s < q.e && m.e > q.s)) now = paint(now, q.v, q.s, q.e, q.k); // what is painted here stays
       await db('readwrite', s => s.put(now, k));
       notes.set(k, now);
@@ -803,8 +994,9 @@ $('file').onchange = async () => {
     drawTools();
     drawMarks();
     drawInk();
+    drawNote();
     drawOver();
-    toast('백업을 가져왔어요');
+    toast(left ? `백업을 가져왔어요. ${other ? `${OWN} 본문이 지금과 달라서` : '지금 본문에 자리가 없어서'} 필기 ${left}개는 건너뛰었어요` : '백업을 가져왔어요');
   } catch (e) { console.error(e); toast('백업 파일을 읽지 못했어요'); }
 };
 
@@ -839,5 +1031,8 @@ try {
   layout();
   new ResizeObserver(() => { near = null; layout(); }).observe($('app'));
   for (const k of await db('readonly', s => s.getAllKeys())) noted.add(k);
+  sermons = await db('readonly', s => s.getAll(), 'sermons');
+  const going = sermons.find(r => r.id === prefs.sermon && r.date === today()); // a sermon from another day does not come back by itself
+  if (going) await openSermon(going, true); else prefs.sermon = '';
   navigator.storage?.persist?.().catch(() => {});
 } catch (e) { failed(e); }

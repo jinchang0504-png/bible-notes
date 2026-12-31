@@ -78,7 +78,7 @@ const name = (b, c, v) => `${books[b - 1].n} ${v ? `${c}:${v}` : c + unit(b)}`;
 // Every chapter is one sheet, 900 units wide with fixed lines, so writing stays on its words. Only the scale and the
 // scroll position (prefs.top, in units) change.
 const PW = 900, ROW = 46;
-let view = { land: false, aw: 1, ah: 1, vh: 1, s: 1, x: 0 }, near = null, sheet = null, target = null, high = 1380; // near: {z, x} while zoomed in
+let view = { land: false, aw: 1, ah: 1, vh: 1, s: 1, x: 0 }, near = null, sheet = null, target = null, high = 1380; // near: {z, x} while zoomed in, with wide when only the notes margin shows
 const scale = () => view.s * (near?.z || 1), shift = () => near ? near.x + near.z * view.x : view.x;
 function layout(move) {
   const app = $('app'), W = app.clientWidth, H = app.clientHeight, land = W > H, aw = W, ah = H;
@@ -97,9 +97,16 @@ function layout(move) {
   for (const id of ['pan', 'note']) Object.assign($(id).style, land
     ? { left: wide * s + 'px', right: 0, top: 0, bottom: 0, height: 'auto', borderLeft: '1px solid var(--line)', borderTop: 0 }
     : { left: 0, right: 0, top: 'auto', bottom: 0, height: low + 'px', borderLeft: 0, borderTop: '1px solid var(--line)' });
+  if (near?.wide) widen();
   place(move);
   Object.assign(pad, { s: (land ? aw - sw : aw) / NW, vh: (land ? ah : low) - HEAD });
   if (on) placeNote();
+}
+// The notes margin, as far as it reaches on this screen, fills the width. A strip stays free for the tabs and verse numbers.
+const MARGIN = 626, STRIP = 64;
+function widen() {
+  const right = sheet && view.land ? PW * view.s : view.aw, from = view.x + MARGIN * view.s, z = (right - STRIP) / (right - from);
+  near = { z, x: STRIP - from * z, wide: true };
 }
 function place(move) {
   const S = scale(), seen = view.vh / S;
@@ -109,7 +116,11 @@ function place(move) {
   $('at').hidden = prefs.top < 3 * ROW; // the chapter's own title is out of sight
   $('bar').hidden = seen >= high;
   Object.assign($('bar').style, { top: prefs.top / high * view.vh + 'px', height: seen / high * view.vh + 'px' });
-  $('fitBtn').hidden = !near;
+  $('page').classList.toggle('wide', !!near?.wide);
+  $('wide').hidden = !!sermon; // a sermon has its own sheet instead of the margin
+  $('wide').textContent = near?.wide ? '본문' : '노트';
+  $('wide').setAttribute('aria-label', near?.wide ? '본문으로 돌아가기' : '노트 크게 보기');
+  $('fitBtn').hidden = !near || !!near.wide;
   if (near) $('fitBtn').textContent = `${Math.round(near.z * 100)}% · 원래대로`;
   clearTimeout(saving);
   saving = setTimeout(savePrefs, 300);
@@ -123,6 +134,7 @@ function reveal(c, v) { // scrolls just enough to show a verse
 }
 const toPage = (X, Y) => [(X - shift()) / scale(), Y / scale() + prefs.top];
 $('fitBtn').onclick = () => { near = null; place(true); };
+$('wide').onclick = () => { stopScroll(); near?.wide ? near = null : widen(); place(true); };
 
 // ---------- the page ----------
 let lineEls = []; // {row, c, v, a, z, el} for every line of text on the page
@@ -541,7 +553,7 @@ function fling(v, move) { // v: px per ms; goes on until it is slow or move() re
   glide = requestAnimationFrame(step);
 }
 function pull(dx, dy) { // moves the page by screen pixels
-  if (near) near.x = clamp(near.x + dx, view.aw * (1 - near.z), 0);
+  if (near && !near.wide) near.x = clamp(near.x + dx, view.aw * (1 - near.z), 0);
   const was = prefs.top;
   prefs.top -= dy / scale();
   place();

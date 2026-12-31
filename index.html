@@ -47,9 +47,10 @@ button:focus-visible,input:focus-visible{outline:3px solid #3b82f6;outline-offse
 #inks i{width:18px;height:18px;border-radius:50%;background:var(--c)}
 #inks [aria-pressed=true] i{box-shadow:0 0 0 3px var(--panel),0 0 0 5px var(--c)}
 .act{font-size:13px;min-width:52px;height:48px;border-radius:8px;flex:none}
-/* Both fit in the empty strip left of the verse numbers, so they never cover the text. */
-#pen,#undo{position:absolute;left:0;z-index:5;width:28px;height:56px;padding:0;display:grid;place-items:center;border-radius:0 8px 8px 0;background:var(--panel);border:1px solid var(--line);border-left:0}
-#pen{bottom:calc(var(--lift,0px) + 14px)}#undo{bottom:calc(var(--lift,0px) + 78px)}#undo[hidden]{display:none}
+/* They fit in the empty strip left of the verse numbers, so they never cover the text. */
+#pen,#undo,#wide{position:absolute;left:0;z-index:5;width:28px;height:56px;padding:0;display:grid;place-items:center;border-radius:0 8px 8px 0;background:var(--panel);border:1px solid var(--line);border-left:0}
+#pen{bottom:calc(var(--lift,0px) + 14px)}#wide{bottom:calc(var(--lift,0px) + 78px);font-size:12px}#undo{bottom:calc(var(--lift,0px) + 142px)}
+#page.wide .n{left:591px;width:34px;padding:0;transform:scale(.33);transform-origin:100% 50%}#undo[hidden]{display:none}
 #pen svg{width:24px;height:auto}#undo svg{width:18px;height:18px;fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #nib{position:absolute;z-index:7;display:flex;gap:4px;padding:6px;background:var(--paper);border:1px solid var(--line);border-radius:10px;left:12px;bottom:calc(var(--lift,0px) + 70px)}
 #nib button{width:64px;height:52px;border-radius:8px;display:grid;place-items:center}#nib [aria-pressed=true]{background:var(--soft);box-shadow:inset 0 0 0 2px var(--mark)}
@@ -137,7 +138,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #3b82f6;outline-offse
   <div id="stage"><div id="page"><div id="lines"></div><div id="edge"></div><svg id="gm" viewBox="0 0 900 1380"></svg><svg id="gi" viewBox="0 0 900 1380"></svg></div><div id="bar" hidden></div><div id="at" hidden></div><div id="leaf" hidden></div><button id="grip" aria-label="책, 장, 절 고르기"></button><button id="back" hidden></button><button id="fitBtn" hidden></button></div>
   <div id="note" hidden><div id="nhead"><b id="nday"></b><button id="nhome" aria-label="설교 본문으로 가기"></button><span id="nname"></span><button id="nedit">정보</button><button id="nshut">닫기</button></div><div id="nstage"><div id="npage"><svg id="ngm"></svg><svg id="ngi"></svg></div><div id="nbar" hidden></div></div></div>
   <div id="pan" hidden></div>
-  <button id="pen"></button><button id="undo" aria-label="되돌리기" hidden><svg viewBox="0 0 24 24"><path d="M8 4 3 9l5 5M3 9h11a6 6 0 0 1 0 12h-4"/></svg></button><div id="tools" inert></div><div id="nib" hidden></div>
+  <button id="pen"></button><button id="wide"></button><button id="undo" aria-label="되돌리기" hidden><svg viewBox="0 0 24 24"><path d="M8 4 3 9l5 5M3 9h11a6 6 0 0 1 0 12h-4"/></svg></button><div id="tools" inert></div><div id="nib" hidden></div>
   <div id="drawer" inert><div class="dh"><b id="picked"></b><button id="genres">시편 분류</button><button id="sermons">설교</button><button id="find">찾기</button><button id="menu">메뉴</button></div><div class="cols3"><div id="dbooks" aria-label="책"></div><div id="dchaps" aria-label="장"></div><div id="dverses" aria-label="절"></div></div><div id="dkeys" aria-label="책 이름 초성"></div></div>
   <div id="overbar" hidden><b id="overname"></b><button id="shut">닫기</button></div>
   <div id="over" hidden></div>

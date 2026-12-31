@@ -395,12 +395,13 @@ for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) $(
 $('nstage').addEventListener('wheel', e => { if (e.ctrlKey || cur) return; stopScroll(); pullNote(-e.deltaY * (e.deltaMode ? 40 : 1)); }, { passive: true });
 
 // ---------- original words ----------
-const short = e => e[3].split(',')[0] || (e[2].split(/[;,(]/)[0].trim() || e[2]);
-async function openWords(b, c, v) {
+// a word: [letters, dictionary number, grammar, English meaning in this verse ('' = none), Korean meaning here when the dictionary one is wrong]
+const short = (e, q) => q[4] || e[3].split(', ')[0] || q[3] || e[2].split(/[;,(]/)[0].trim() || e[2];
+async function openWords(b, c, v, pick) {
   const L = b < 40 ? 'H' : 'G';
   const [w, lex] = await Promise.all([get('w' + b), get('lex' + L)]);
   const words = w[`${c}:${v}`] || [], title = v === 1 && w[`${c}:0`] || [];
-  sheet = { b, c, v, L, lex, title, words, at: title.length, more: 30 };
+  sheet = { b, c, v, L, lex, title, words, at: Math.max(pick ? [...title, ...words].findIndex(q => q[1] === pick) : -1, 0) || title.length, more: 30 };
   target = { c, v };
   $('pan').scrollTop = 0;
   stopScroll();
@@ -414,20 +415,20 @@ const NAME_NOTE = '적힌 글자는 하나님의 이름 여호와(야웨)인데,
 const say = q => q[1][0] === 'G' || /\p{Script=Greek}/u.test(q[0]) ? greek(q[0]) : hebrew(...q);
 async function drawWords() {
   const my = sheet, all = [...my.title, ...my.words], g = my.L === 'G';
-  const chip = (q, i) => { const e = my.lex[q[1].slice(1)]; return `<button data-w="${i}" aria-pressed="${i === my.at}"><b lang="${g ? 'grc' : 'he'}">${esc(q[0])}</b><i>${say(q) || '읽기 없음'}</i><span>${esc(e ? short(e) : '전치사+대명사')}</span></button>`; };
+  const chip = (q, i) => { const e = my.lex[q[1].slice(1)]; return `<button data-w="${i}" aria-pressed="${i === my.at}"><b lang="${g ? 'grc' : 'he'}">${esc(q[0])}</b><i>${say(q) || '읽기 없음'}</i><span>${esc(e ? short(e, q) : '전치사+대명사')}</span></button>`; };
   let html = `<div class="bar"><span>${esc(name(my.b, my.c, my.v))} 원어</span><button data-x>닫기</button></div>`;
   if (!all.length) html += '<p>이 절은 원어 자료에 없어요. 사본에 따라 없거나 앞뒤 절에 포함된 절이에요.</p>';
   else {
     const n = my.title.length, w = all[my.at], e = my.lex[w[1].slice(1)];
     html += `<div class="cols"><div><div class="heb ${g ? 'gk' : ''}">${n ? `<div class="sub">히브리어 표제</div>${my.title.map(chip).join('')}<div class="sub">본문</div>` : ''}${my.words.map((q, i) => chip(q, i + n)).join('')}</div><p class="aloud"><b>이어서 읽기</b> ${my.words.map(say).filter(Boolean).join(' ')}</p></div><div class="det">
-      <div class="big"><b lang="${g ? 'grc' : 'he'}">${esc(e ? e[0] : w[0])}</b><i>${e ? say([e[0], w[1], '']) : say(w)}</i><strong>${esc(e?.[3] || '')}</strong></div>
-      <p>${esc(grammar(w[2]))}</p>`;
+      <div class="big"><b lang="${g ? 'grc' : 'he'}">${esc(e ? e[0] : w[0])}</b><i>${e ? say([e[0], w[1], '']) : say(w)}</i><strong>${esc(w[4] || e?.[3] || '')}</strong></div>
+      ${w[3] == null ? '' : w[3] ? `<p class="here"><b>이 절에서</b> ${esc(w[3])}</p>` : '<p class="quiet">이 절에서의 뜻은 자료에 없어요.</p>'}<p>${esc(grammar(w[2]))}</p>`;
     if (e) {
       const list = (await get('occ' + my.L))[w[1].slice(1)];
       if (sheet !== my || all[my.at] !== w) return;
       let i = 0;
       const at = list.map(d => i += d);
-      html += `<p class="quiet">${/^H306[89]$/.test(w[1]) ? NAME_NOTE : ''}${e[3] ? '한국어 뜻은 AI 번역. ' : ''}${esc(e[1])}, 스트롱 ${w[1]}<br>${esc(e[2])}</p>
+      html += `<p class="quiet">${/^H306[89]$/.test(w[1]) ? NAME_NOTE : ''}한국어 뜻은 사전의 기본 뜻이라 절마다 조금씩 달라요. AI가 옮겨서 틀릴 수도 있으니 ‘이 절에서’의 영어 뜻과 견주어 보세요.<br>스트롱 사전(1890년) ${w[1]}, ${esc(e[1])}: ${esc(e[2])}</p>
         <h4>이 단어가 쓰인 구절 ${at.length.toLocaleString()}곳</h4>${at.slice(0, my.more).map(verseItem).join('')}${at.length > my.more ? '<button class="more" data-more>더 보기</button>' : ''}`;
     }
     html += '</div></div>';
@@ -840,7 +841,7 @@ function drawOver() {
       + `<p class="quiet">분류는 AI 초안이에요. 학자마다 다르게 나누는 시편이 있어요.${dots.size ? ' 점은 필기나 색칠이 있는 곳이에요.' : ''}</p>`;
   } else if (over === 'find') {
     if (!$('word')) {
-      box.innerHTML = '<input id="word" type="search" enterkeyhint="search" autocomplete="off" aria-label="찾을 말" placeholder="낱말이나 구절 (예: 여호와는 나의 목자, 요 3:16)"><div id="found"></div>';
+      box.innerHTML = '<input id="word" type="search" enterkeyhint="search" autocomplete="off" aria-label="찾을 말" placeholder="낱말이나 구절, 원어 뜻 (예: 기도, 요 3:16)"><div id="found"></div>';
       $('word').value = query;
       let wait;
       $('word').oninput = () => { clearTimeout(wait); wait = setTimeout(() => { query = $('word').value; shown = 50; search(); }, 200); };
@@ -856,7 +857,7 @@ function drawOver() {
       <h3>쓰는 법</h3><p>종이를 아래로 밀거나 위에 있는 짧은 선을 누르면 책 고르기, 찾기, 펜, 메뉴가 나와요. 위로 밀거나 쓰기 시작하면 다시 들어가요. 펜으로 쓰고 나면 왼쪽 아래에 되돌리기가 잠깐 나와요.</p><p>손가락으로 위아래로 밀면 스크롤, 본문 위에서 옆으로 밀면 앞뒤 장으로 가요. 갈 장의 이름이 진해졌을 때 떼면 넘어가고, 되돌아오면 취소돼요. 왼쪽 끝에서 오른쪽으로 밀면 책, 장, 절을 골라요. 두 손가락으로 벌리면 글자가 커지고, 모으면 작아지면서 필기 여백이 넓어져요. 절 번호를 누르면 원어가 열려요.</p><p>종이 옆의 <b>색인 탭</b>으로 내 연구와 설교 필기를 오가요. 같은 본문이라도 설교마다 새 종이에 따로 저장돼요.</p>
       <h3>자료</h3><p class="quiet">본문: 성경전서 개역한글판 (대한성서공회, 1961). 시편 표제는 한글 본문에 들어 있지 않아 원어 칸에서만 보여요.<br>
       히브리어: Westminster Leningrad Codex, 문법 표시는 Open Scriptures Hebrew Bible (CC BY 4.0).<br>헬라어: Robinson-Pierpont 비잔틴 본문 (2018). 개역한글이 따른 본문과 다른 곳이 있어요.<br>
-      사전: Strong's Dictionaries, Open Scriptures (CC BY-SA). 짧은 한국어 뜻은 AI 번역이라 틀릴 수 있어요. 한글 발음은 규칙으로 만든 신학교식 읽기예요(히브리어는 ב를 늘 ㅂ으로, 헬라어는 에라스무스식). 실제 발음과 조금 다르고, 드물게 틀릴 수 있어요. 같은 조건(CC BY-SA)으로 나눠요.<br>절 맞춤: Copenhagen Alliance (CC BY-SA 4.0). 모음: crizin/bible-db.<br>글꼴: IBM Plex Sans KR, Noto Serif (SIL OFL 1.1).</p></div>`;
+      사전: Strong's Dictionaries, Open Scriptures (CC BY-SA). <br>‘이 절에서’의 영어 뜻: <a href="https://www.stepbible.org" target="_blank" rel="noopener">STEPBible.org</a>, Tyndale House Cambridge (CC BY 4.0). 이 앱의 단어에 맞추고 기호를 정리했어요.<br>한국어 뜻은 AI가 그 영어 뜻과 사전을 옮긴 것이라 틀릴 수 있어요. 한글 발음은 규칙으로 만든 신학교식 읽기예요(히브리어는 ב를 늘 ㅂ으로, 헬라어는 에라스무스식). 실제 발음과 조금 다르고, 드물게 틀릴 수 있어요. 같은 조건(CC BY-SA)으로 나눠요.<br>절 맞춤: Copenhagen Alliance (CC BY-SA 4.0). 모음: crizin/bible-db.<br>글꼴: IBM Plex Sans KR, Noto Serif (SIL OFL 1.1).</p></div>`;
   } else if (over === 'sermons') {
     box.innerHTML = `<div class="menu"><div class="row"><button data-new>새 설교</button><button data-here aria-pressed="${hereOnly}">${name(prefs.b, prefs.c)}만 보기</button></div>
       <input id="sfind" class="field" type="search" autocomplete="off" aria-label="설교 찾기" placeholder="제목, 설교자, 본문, 날짜로 찾기"><div id="slist"></div></div>`;
@@ -1047,13 +1048,28 @@ function search() {
     const b = books.findIndex(k => k.s === ref[1] || k.n === ref[1]) + 1, c = +ref[2], v = +(ref[3] || 0);
     if (b && books[b - 1].ch[c - 1] && (!v || books[b - 1].ch[c - 1][v - 1])) html += `<button class="item" data-ref="${b},${c},${v}"><b>${name(b, c, v)}로 가기</b>${esc(text(b, c, v || 1))}</button>`;
   }
-  if (solid.length < 2) { box.innerHTML = html || (solid ? '<p class="quiet">두 글자 이상 써 주세요.</p>' : ''); return; }
+  html += '<div id="origin"></div>';
+  if (solid) searchWords(solid).catch(failed);
+  if (solid.length < 2) { box.innerHTML = html + (solid && !ref ? '<p class="quiet">본문은 두 글자부터 찾아요.</p>' : ''); return; }
   flat ??= books.flatMap((k, b) => k.ch.flatMap((ch, c) => ch.map((t, v) => [[b + 1, c + 1, v + 1], t.replace(/\s/g, '')])));
   found = flat.filter(q => q[1].includes(solid)).map(q => q[0]);
   const re = new RegExp([...solid].map(c => c.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('\\s*'), 'g');
   html += `<h3>${found.length.toLocaleString()}개 절</h3>` + found.slice(0, shown).map(([b, c, v]) => { const t = text(b, c, v); let at = 0, out = ''; for (const m of t.matchAll(re)) { out += esc(t.slice(at, m.index)) + `<mark>${esc(m[0])}</mark>`; at = m.index + m[0].length; } return `<button class="item" data-ref="${b},${c},${v}"><b>${name(b, c, v)}</b>${out + esc(t.slice(at))}</button>`; }).join('');
   if (found.length > shown) html += '<button class="more" data-more>더 보기</button>';
   box.innerHTML = html;
+}
+// Hebrew and Greek words by their Korean meaning: 기도 finds every word that means to pray or prayer.
+async function searchWords(q) {
+  const [H, G, oh, og] = await Promise.all(['lexH', 'lexG', 'occH', 'occG'].map(get));
+  if (query.replace(/\s/g, '') !== q || !$('origin')) return;
+  const list = [['H', H, oh], ['G', G, og]].flatMap(([L, lex, occ]) => Object.entries(lex).filter(([, e]) => e[3].split(', ').some(m => { m = m.replace(/\s/g, ''); return q.length > 1 ? m.startsWith(q) : m === q; })).map(([n, e]) => [L + n, e, occ[n].length])).sort((a, b) => b[2] - a[2]);
+  if (list.length) $('origin').innerHTML = `<h3>원어 단어 ${list.length}개</h3><div class="origin">${list.slice(0, 40).map(([k, e, n]) => `<button data-origin="${k}"><span><b lang="${k[0] === 'G' ? 'grc' : 'he'}">${esc(e[0])}</b> ${say([e[0], k, ''])}<br>${esc(e[3])}</span><i>${k[0] === 'G' ? '신약' : '구약'} ${n.toLocaleString()}절</i></button>`).join('')}</div>`;
+}
+async function openOrigin(k) {
+  let i = 0;
+  const at = (await get('occ' + k[0]))[k.slice(1)].map(d => refs[i += d]), [b, c, v] = at.find(r => r[0] === prefs.b && r[1] === prefs.c) || at[0];
+  leave(); sheet = null; closeOver(); go(b, c, v);
+  await openWords(b, c, v, k);
 }
 $('over').onclick = e => {
   const d = e.target.closest('button')?.dataset;
@@ -1070,6 +1086,7 @@ $('over').onclick = e => {
   if (d.g) { genre = genre === d.g ? '' : d.g; return drawOver(); }
   if (d.c) { sheet = null; away = null; showBack(); closeOver(); return go(19, +d.c, 1, false); }
   if ('more' in d) { shown += 100; return search(); }
+  if (d.origin) return void openOrigin(d.origin).catch(failed);
   if (d.ref) { const [b, c, v] = d.ref.split(',').map(Number); leave(); sheet = null; closeOver(); return go(b, c, v || 1, !!v); }
   if ('save' in d) save().catch(err => { console.error(err); toast('백업 파일을 만들지 못했어요'); });
   if ('load' in d) $('file').click();

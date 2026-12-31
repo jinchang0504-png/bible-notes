@@ -3,3 +3,4 @@ mockups/
 *.sqlite
 node_modules/
 source/
+__pycache__/

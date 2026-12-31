@@ -1,7 +1,7 @@
 // Offline copy of the app. Notes live in IndexedDB and never pass through here.
 // App files come from the network first, so a deploy shows on the next open. data/ and vendor/ come from the cache:
 // when a file there changes, bump VERSION.
-const VERSION = 'bible-notes-2';
+const VERSION = 'bible-notes-3';
 const APP = ['./', 'index.html', 'app.js', 'touch.js', 'grammar.js', 'psalms.js', 'bible.js', 'reading.js', 'sermons.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'leather.webp', 'lamb.svg'];
 const LIB = [...['plex-regular', 'plex-semibold', 'gaegu', 'hebrew', 'greek'].map(f => `vendor/${f}.woff2`),
   ...['text', 'lexH', 'lexG', 'occH', 'occG', ...Array.from({ length: 66 }, (_, i) => 'w' + (i + 1))].map(f => `data/${f}.json`)];

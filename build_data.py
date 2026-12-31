@@ -10,6 +10,7 @@ from pathlib import Path
 from fontTools import subset
 from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
+import context
 
 LAYOUT = 1
 SIZE, WIDTH = 22, 520            # text size and line width, in page units (a page is 900 x 1380)
@@ -100,6 +101,13 @@ for b, c, v, t in db.execute("select book, chapter, verse, text from verses wher
 # Eleven words lost their oversized, small or raised letters in the database. Letters from openscriptures/morphhb.
 WHOLE = {(3, 11, 42, 4): 'גָּח֜וֹן', (4, 27, 5, 4): 'מִשְׁפָּטָ֖ן', (5, 6, 4, 1): 'שְׁמַ֖ע', (5, 6, 4, 6): 'אֶחָֽד', (7, 18, 30, 11): 'מְנַשֶּׁ֜ה', (18, 38, 13, 5): 'רְשָׁעִ֣ים',
          (18, 38, 15, 2): 'מֵרְשָׁעִ֣ים', (19, 80, 14, 3): 'מִיָּ֑עַר', (20, 16, 28, 5): 'וְ֝נִרְגָּ֗ן', (23, 44, 14, 12): 'אֹ֖רֶן', (24, 39, 13, 5): 'וּנְבֽוּשַׁזְבָּן֙'}
+rows_by_verse, meant = {}, {}
+for b, c, v, w, surface, strong in db.execute('select w.book, w.chapter, w.verse, w.w, w.surface, s.strong from words w left join word_strong s on s.word_id = w.id order by w.book, w.chapter, w.verse, w.w'):
+    rows_by_verse.setdefault((b, c, v), []).append((w, surface, strong or ''))
+step = context.load()
+for ref, ws in rows_by_verse.items():
+    for (w, *_), got in zip(ws, context.match(ref[0], [q[1:] for q in ws], step.get(ref, []))):
+        meant[(*ref, w)] = got[2] if got else ''
 words = [{} for _ in range(66)]
 occ = {}
 total = 0
@@ -116,7 +124,11 @@ for b, c, v, cc, cv, w, source, surface, morph, strong in db.execute(
         surface += whole[len(surface):]
     kc, kv = (cc, 0) if cv == 0 else canon.get((b, cc, cv)) or STRAY[b, cc, cv]
     words[b - 1].setdefault(f'{kc}:{kv}', []).append([surface, strong or '', morph])
-    words[b - 1][f'{kc}:{kv}'][-1][0] = surface.replace('\u034f', '')  # an invisible joiner the font does not have
+    entry = words[b - 1][f'{kc}:{kv}'][-1]
+    entry[0] = surface.replace('\u034f', '')  # an invisible joiner the font does not have
+    entry.append(meant[b, c, v, w])  # the English meaning in this verse, '' when STEPBible has no matching word
+    if strong in ('H5973', 'H854') and 'R/R' in morph and context.bare[True](surface).startswith('מ'):
+        entry.append('~에게서')  # "from" and "with" in one word: the dictionary knows only the second half
     total += 1
     if strong:
         occ.setdefault(strong, set()).add(index[b, kc, kv or 1])
@@ -147,9 +159,9 @@ for side in 'HG':
     dump(f'occ{side}.json', where)
 
 # ---------- fonts ----------
-ui = ''.join((here / f).read_text(encoding='utf-8') for f in ('index.html', 'app.js', 'psalms.js', 'grammar.js', 'reading.js', 'sermons.js', 'glosses.txt') if (here / f).exists())
+ui = ''.join((here / f).read_text(encoding='utf-8') for f in ('index.html', 'app.js', 'psalms.js', 'grammar.js', 'reading.js', 'sermons.js') if (here / f).exists())
 ascii_ = ''.join(map(chr, range(32, 127))) + ' ·…‹›▾×~“”‘’—–'
-letters = set(ascii_ + ui + ''.join(t for *_, t in rows))
+letters = set(ascii_ + ui + ''.join(gloss.values()) + ''.join(t for *_, t in rows))
 vend = here / 'vendor'
 vend.mkdir(exist_ok=True)
 
@@ -205,4 +217,12 @@ assert worst <= WIDTH
 assert total == db.execute('select count(*) from words').fetchone()[0] == sum(len(w) for bk in words for w in bk.values())
 assert words[18]['3:1'][0][1] == 'H3068' and '3:0' in words[18]  # the Hebrew heading is verse 1 there
 assert len(occ['H835']) == 42
+prayed = words[1]['8:30']
+assert [w[3] for w in prayed] == ['and he went out', 'Moses', 'from with', 'Pharaoh', 'and he prayed', 'to', 'Yahweh'] and prayed[2][4] == '~에게서'
+assert gloss['H6279'].startswith('기도하다')
+for lang, least, part in (('Hebrew', 0.998, words[:39]), ('Greek', 0.97, words[39:])):
+    every = [w for bk in part for ws in bk.values() for w in ws]
+    share = sum(1 for w in every if w[3]) / len(every)
+    # words such as the Hebrew object marker have a match but no English meaning
+    print(lang, 'words with a meaning in their verse', round(share, 4), '- with a Korean meaning', round(sum(1 for w in every if gloss.get(w[1])) / sum(1 for w in every if w[1]), 4))
 print('ok:', len(flat), 'verses,', sum(len(b['p']) for b in books), 'pages, widest line', round(worst), 'of', WIDTH, '-', total, 'words,', len(gloss), 'glosses')

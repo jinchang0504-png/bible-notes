@@ -59,12 +59,6 @@ export function createTouchFilter() {
   return { handle, opts };
 }
 
-// The left half goes back, the right half goes on. Bottom corners are dead for fingers: palms land there.
-export function zone(x, y, w, h, kind) {
-  if (kind === 'touch' && y > h * 0.8 && (x < w * 0.3 || x > w * 0.7)) return null;
-  return x < w / 2 ? 'prev' : 'next';
-}
-
 // Handwriting: a stroke is a flat list [x, y, x, y, ...]. Drawn as curves through the midpoints, so it looks smooth.
 export function strokePath(p) {
   let d = `M${p[0]} ${p[1]}`;

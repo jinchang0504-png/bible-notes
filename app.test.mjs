@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { grammar } from './grammar.js';
 import { genreOf } from './psalms.js';
-import { decode, parse, sound } from './bible.js';
-import { createTouchFilter, merge, nibPath, nibRadii, paint, rubs, zone } from './touch.js';
+import { decode, parse, regrid, rowsOf, sheets, sound } from './bible.js';
+import { createTouchFilter, merge, nibPath, nibRadii, paint, rubs } from './touch.js';
 
 const codes = { HNcmpc: '명사 남성 복수 연계형', 'HR/Ncfsc': '전치사 + 명사 여성 단수 연계형', HVqp3ms: '동사 칼 완료 3인칭 남성 단수', 'HC/Vqw3ms': '접속사 + 동사 칼 연속 미완료 3인칭 남성 단수',
   HVqrmsa: '동사 칼 분사 남성 단수', 'HR/Sp3ms': '전치사 + 접미 대명사 3인칭 남성 단수', HTo: '목적어 표시', HNp: '고유명사', HAcfsa: '기수 여성 단수', AVqp3ms: '동사 페알 완료 3인칭 남성 단수',
@@ -44,7 +44,6 @@ for (const [id, dx, dy, want] of [[5, 0, -120, 'up'], [6, -120, 10, 'left'], [7,
   at('down', id, 'touch', 600, 300, 20, id * 2000); at('move', id, 'touch', 600 + dx, 300 + dy, 20, id * 2000 + 100);
   assert.equal(at('up', id, 'touch', 600 + dx, 300 + dy, 20, id * 2000 + 200).swipe, want);
 }
-assert.equal(zone(100, 100, 800, 1000, 'touch'), 'prev');
 // The user's own text: every file style gives the same verses, and nothing unreadable goes unnoticed.
 const base = JSON.parse(readFileSync(new URL('data/text.json', import.meta.url))).books;
 const all = (book, head = () => []) => base.flatMap((k, b) => k.ch.flatMap((ch, c) => [...head(k, c), ...ch.map((t, v) => book(k, b, c + 1, v + 1, t))])).join('\r\n');
@@ -67,4 +66,18 @@ assert.equal(decode(new Uint8Array([0xc3, 0xa2])), 'â');
 assert.equal(decode(new Uint8Array([0xc3, 0xa2, 0x31])), 'â1');
 assert.equal(decode(new Uint8Array([0xc5, 0xc2, 0xc3, 0xca])), '태초');
 assert.ok(sound(base, base) && !sound(base.slice(1), base) && !sound(base.map(k => ({ ...k, p: [[1, 999, 1, 0, 1]] })), base));
+// One sheet per chapter with every line in order, and old handwriting stays on its line.
+for (const k of base) {
+  const q = sheets(k.p), flat = l => l.flatMap(p => p.filter((_, i) => i % 5));
+  assert.equal(q.length, k.ch.length);
+  assert.deepEqual(flat(q), flat(k.p));
+  q.forEach((p, c) => { for (let i = 0; i < p.length; i += 5) assert.ok(p[i + 1] === c + 1 && p[i] === (i ? i / 5 + 2 : 1)); assert.ok(rowsOf(p) >= 30 && rowsOf(p) > p.at(-5) + 4); });
+}
+const ps = base[18], qs = sheets(ps.p);
+ps.p.forEach(page => { for (let i = 0; i < page.length; i += 5) {
+  const y = page[i] * 46 + 20, got = Object.entries(regrid([{ p: [700, y, 720, y + 4], f: [1, 1] }], page, qs));
+  assert.equal(got.length, 1);
+  const [c, [s]] = got[0], to = qs[c - 1], n = (Math.floor(s.p[1] / 46) - (page[i + 2] ? 2 : 1)) * 5;
+  assert.deepEqual([...to.slice(n + 1, n + 5), s.p[1] % 46], [...page.slice(i + 1, i + 5), 20]);
+} });
 console.log('ok:', seen.size, 'grammar codes');

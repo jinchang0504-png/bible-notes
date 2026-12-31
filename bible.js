@@ -35,6 +35,36 @@ export function paginate(chapters, wide) {
   return pages;
 }
 
+// The screen shows one sheet per chapter, however long. `pages` (above) stays the stored form of the line breaks: a
+// sheet has the same lines one after another, as flat lists [row, chapter, verse, start, end, ...].
+export function sheets(pages) {
+  const out = [];
+  let row = 1;
+  for (const p of pages) for (let i = 0; i < p.length; i += 5) {
+    if (!p[i + 2]) { out.push([]); row = 1; }
+    out.at(-1).push(row, ...p.slice(i + 1, i + 5));
+    row += p[i + 2] ? 1 : 2;
+  }
+  return out;
+}
+export const rowsOf = sheet => Math.max(ROWS, sheet.at(-5) + 6); // some empty lines to write on after the last verse
+// Handwriting from the time of fixed pages: moves every stroke with the line it was on. Returns {chapter: strokes}.
+export function regrid(strokes, page, list) {
+  const out = {};
+  for (const s of strokes) {
+    let lo = Infinity, hi = -Infinity, k = 0;
+    for (let i = 1; i < s.p.length; i += 2) { lo = Math.min(lo, s.p[i]); hi = Math.max(hi, s.p[i]); }
+    const row = Math.floor((lo + hi) / 2 / 46);
+    for (let i = 0; i < page.length; i += 5) if (Math.abs(page[i] - row) < Math.abs(page[k] - row)) k = i;
+    const [old, c, v, a] = page.slice(k, k + 4), to = list[c - 1];
+    let n = 0;
+    while (to[n + 2] !== v || to[n + 3] !== a) n += 5;
+    const dy = (to[n] - old) * 46;
+    (out[c] ??= []).push({ ...s, p: s.p.map((x, i) => i % 2 ? +(x + dy).toFixed(1) : x) });
+  }
+  return out;
+}
+
 export function decode(bytes) {
   const b = new Uint8Array(bytes);
   if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);

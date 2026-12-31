@@ -21,7 +21,8 @@ button:focus-visible,input:focus-visible{outline:3px solid #3b82f6;outline-offse
 #top button{height:48px;padding:0 13px;font-size:17px;border-radius:8px;white-space:nowrap}
 #where{font-weight:600;font-size:20px!important}#top .sp{flex:1}#back{color:var(--mark);font-weight:600}
 #stage{position:absolute;overflow:hidden;touch-action:none}
-#page{position:absolute;left:0;top:0;width:900px;height:1380px;transform-origin:0 0}
+#page{position:absolute;left:0;top:0;width:900px;transform-origin:0 0}
+#bar{position:absolute;right:3px;width:5px;border-radius:3px;background:var(--quiet);opacity:.45;pointer-events:none;z-index:3}
 #page.move{transition:transform .24s ease-out}
 .ln{position:absolute;left:84px;height:46px;font-size:22px;line-height:46px;white-space:pre;font-kerning:none}
 .ln.here::before{content:'';position:absolute;left:-52px;width:592px;top:0;bottom:0;background:var(--soft);z-index:-1}
@@ -83,7 +84,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #3b82f6;outline-offse
 </style></head><body>
 <div id="app" class="low">
   <div id="top"><button id="where" aria-label="책과 장 고르기"></button><button id="find">찾기</button><button id="menu">메뉴</button><button id="back" hidden></button><span class="sp"></span><button id="prev">이전</button><button id="next">다음</button></div>
-  <div id="stage"><div id="page"><div id="lines"></div><div id="edge"></div><svg id="gm" viewBox="0 0 900 1380"></svg><svg id="gi" viewBox="0 0 900 1380"></svg></div><button id="fitBtn" hidden></button></div>
+  <div id="stage"><div id="page"><div id="lines"></div><div id="edge"></div><svg id="gm" viewBox="0 0 900 1380"></svg><svg id="gi" viewBox="0 0 900 1380"></svg></div><div id="bar" hidden></div><button id="fitBtn" hidden></button></div>
   <div id="pan" hidden></div>
   <div id="tools"></div><div id="nib" hidden></div>
   <div id="over" hidden></div>

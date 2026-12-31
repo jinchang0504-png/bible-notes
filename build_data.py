@@ -168,6 +168,9 @@ for weight in ('Regular', 'SemiBold'):
     ks = {bytes([a, z]).decode('euc-kr') for a in range(0xB0, 0xC9) for z in range(0xA1, 0xFF)}
     f = TTFont(fonts / f'ibmplexsanskr-IBMPlexSansKR-{weight}.ttf')
     save(f, {ch for ch in letters | ks if ord(ch) in cmap}, f'plex-{weight.lower()}.woff2')
+f = TTFont(fonts / 'Gaegu-Bold.ttf')  # the app's own words only; a letter it lacks falls back to Plex
+save(f, {ch for ch in ascii_ + ui + ''.join(bk['n'] for bk in books) if ord(ch) in f.getBestCmap()}, 'gaegu.woff2')
+(vend / 'Gaegu-OFL.txt').write_bytes((fonts / 'Gaegu-OFL.txt').read_bytes())
 orig = {ch for bk in words for ws in bk.values() for w in ws for ch in w[0]} | {ch for (l,) in db.execute('select lemma from strongs') for ch in l}
 for name, ok in (('notoserifhebrew-NotoSerifHebrew', lambda ch: 0x590 <= ord(ch) < 0x600 or ch in '\u034f'), ('notoserif-NotoSerif', lambda ch: 0x300 <= ord(ch) < 0x400 or 0x1F00 <= ord(ch) < 0x2000 or ch in '᾽’')):
     f = TTFont(fonts / f'{name}.ttf')

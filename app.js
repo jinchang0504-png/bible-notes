@@ -60,6 +60,7 @@ function change(key, list) {
   if (undos.length > 100) undos.shift();
   put(key, list);
   drawTools();
+  offerUndo();
 }
 
 // ---------- the Bible ----------
@@ -78,47 +79,57 @@ const name = (b, c, v) => `${books[b - 1].n} ${v ? `${c}:${v}` : c + unit(b)}`;
 // Every chapter is one sheet, 900 units wide with fixed lines, so writing stays on its words. Only the scale and the
 // scroll position (prefs.top, in units) change.
 const PW = 900, ROW = 46;
-let view = { land: false, aw: 1, ah: 1, vh: 1, s: 1, x: 0 }, near = null, sheet = null, target = null, high = 1380; // near: {z, x} while zoomed in, with wide when only the notes margin shows
+const DESK = 16, TABS = 112, PANEL = 346, HEADER = 72; // CSS px: leather left of the paper, index tabs beside it, the panel on the right, the tabs above the paper when upright
+let view = { land: false, aw: 1, ah: 1, vh: 1, s: 1, x: 0, w: 1 }, near = null, sheet = null, target = null, high = 1380; // x, w: where the paper lies on the stage; near: {z, x} while zoomed in, with wide when only the notes margin shows
 const scale = () => view.s * (near?.z || 1), shift = () => near ? near.x + near.z * view.x : view.x;
+const inside = (x, z) => clamp(x, (view.x + view.w) * (1 - z), view.x * (1 - z)); // keeps the zoomed page over the whole paper
 function layout(move) {
-  const app = $('app'), W = app.clientWidth, H = app.clientHeight, land = W > H, aw = W, ah = H;
+  const app = $('app'), W = app.clientWidth, H = app.clientHeight, land = W > H, top = land ? 0 : HEADER;
   const on = !!sermon, open = !!sheet, wide = on ? NW : PW; // a sermon hides the margin: its own sheet takes that place
-  const s = Math.min(1.25, (on ? (land ? aw / 2 : aw) : land ? aw - 320 : aw) / wide);
-  const low = Math.round(ah * (on ? 0.58 : 0.48)), sw = on && land ? NW * s : aw, sh = on && !land ? ah - low : ah;
-  app.className = land ? 'land' : 'port';
-  app.style.setProperty('--lift', ((open || on) && !land ? low : 0) + 'px');
+  const s = Math.min(1.25, (land ? on ? (W - DESK - TABS - 8) / 2 : W - DESK - PANEL : W) / wide), w = wide * s;
+  const low = Math.round(H * (on ? 0.56 : 0.48)), x = !land ? (W - w) / 2 : on || open || over ? DESK : Math.max(DESK, (W - w - TABS) / 2);
+  const sw = on && land ? DESK + w : W, sh = on && !land ? H - top - low : H - top;
+  app.classList.toggle('land', land);
+  app.classList.toggle('port', !land);
+  app.classList.toggle('preach', on);
   if (drawerOpen) push($('drawer').offsetWidth);
-  view = { land, aw: sw, ah: sh, vh: open && !land ? ah - low : sh, s, x: land && (open || on) ? 0 : (aw - wide * s) / 2 };
-  Object.assign($('stage').style, { left: 0, top: 0, width: sw + 'px', height: sh + 'px' });
-  app.style.setProperty('--aside', 1 - (view.x + 24 * view.s) / $('drawer').offsetWidth); // the empty left margin goes under the drawer
-  app.style.setProperty('--cover', (land && open && !on ? aw - PW * s : 0) + 'px');
+  view = { land, aw: sw, ah: sh, vh: open && !land && !on ? sh - low : sh, s, x, w };
+  Object.assign($('stage').style, { left: 0, top: top + 'px', width: sw + 'px', height: sh + 'px' });
+  const set = (k, v) => app.style.setProperty(k, v + 'px');
+  set('--x', x);
+  set('--w', w);
+  set('--tabs', land ? on ? DESK + 2 * w : x + w : 0);
+  set('--lift', open && !land && !on ? low : 0);
+  set('--panel-left', land ? on ? W - PANEL : DESK + w : 0);
+  set('--panel-low', low);
+  app.style.setProperty('--aside', 1 - (x + 24 * s) / $('drawer').offsetWidth); // the empty left margin goes under the drawer
   $('pan').hidden = !open;
   $('note').hidden = !on;
-  for (const id of ['pan', 'note']) Object.assign($(id).style, land
-    ? { left: wide * s + 'px', right: 0, top: 0, bottom: 0, height: 'auto', borderLeft: '1px solid var(--line)', borderTop: 0 }
-    : { left: 0, right: 0, top: 'auto', bottom: 0, height: low + 'px', borderLeft: 0, borderTop: '1px solid var(--line)' });
-  if (near?.wide) widen();
+  const box = land ? { x: pad.big ? DESK : DESK + w, y: 0, w: pad.big ? 2 * w : w, h: H } : { x: 0, y: pad.big ? top : H - low, w: W, h: pad.big ? H - top : low };
+  Object.assign($('note').style, { left: box.x + 'px', top: box.y + 'px', width: box.w + 'px', height: box.h + 'px' });
+  if (near?.wide) widen(); else if (near) near.x = inside(near.x, near.z);
+  drawTabs();
   place(move);
-  Object.assign(pad, { s: (land ? aw - sw : aw) / NW, vh: (land ? ah : low) - HEAD });
+  Object.assign(pad, { s: box.w / NW, vh: box.h - HEAD });
   if (on) placeNote();
 }
-// The notes margin, as far as it reaches on this screen, fills the width. A strip stays free for the tabs and verse numbers.
+// The notes margin fills the paper. A strip stays free for the verse numbers.
 const MARGIN = 626, STRIP = 64;
 function widen() {
-  const right = sheet && view.land ? PW * view.s : view.aw, from = view.x + MARGIN * view.s, z = (right - STRIP) / (right - from);
-  near = { z, x: STRIP - from * z, wide: true };
+  const from = view.x + MARGIN * view.s, z = (view.w - STRIP) / (view.w - MARGIN * view.s);
+  near = { z, x: view.x + STRIP - from * z, wide: true };
 }
 function place(move) {
   const S = scale(), seen = view.vh / S;
   prefs.top = clamp(prefs.top, 0, Math.max(0, high - seen));
   $('page').classList.toggle('move', !!move);
-  $('page').style.transform = `translate(${shift()}px,${-prefs.top * S}px) scale(${S})`;
+  $('page').style.transform = `translate(${shift() - view.x}px,${-prefs.top * S}px) scale(${S})`;
   $('at').hidden = prefs.top < 3 * ROW; // the chapter's own title is out of sight
   $('bar').hidden = seen >= high;
   Object.assign($('bar').style, { top: prefs.top / high * view.vh + 'px', height: seen / high * view.vh + 'px' });
   $('page').classList.toggle('wide', !!near?.wide);
   $('wide').hidden = !!sermon; // a sermon has its own sheet instead of the margin
-  $('wide').textContent = near?.wide ? '본문' : '노트';
+  $('wide').textContent = near?.wide ? '본문 보기' : '크게';
   $('wide').setAttribute('aria-label', near?.wide ? '본문으로 돌아가기' : '노트 크게 보기');
   $('fitBtn').hidden = !near || !!near.wide;
   if (near) $('fitBtn').textContent = `${Math.round(near.z * 100)}% · 원래대로`;
@@ -162,12 +173,13 @@ function drawPage(slide = 0) {
     box.append(el);
     lineEls.push({ row, c, v, a, z, el });
   }
+  drawTabs();
   drawMarks();
   drawInk();
   const key = inkKey();
   Promise.all([key, markKey(prefs.c)].map(load)).then(() => { if (key === inkKey()) { drawMarks(); drawInk(); } })
     .catch(e => { console.error(e); toast('저장된 필기를 읽지 못했어요. 앱을 다시 열어 주세요'); });
-  $('at').textContent = document.title = name(prefs.b, prefs.c);
+  $('at').textContent = $('place').textContent = document.title = name(prefs.b, prefs.c);
   savePrefs();
   if (slide && !matchMedia('(prefers-reduced-motion:reduce)').matches) for (const id of ['lines', 'gm', 'gi']) $(id).animate([{ transform: `translateX(${slide * 40}px)`, opacity: 0 }, {}], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
 }
@@ -245,9 +257,9 @@ $('back').onclick = () => { Object.assign(prefs, { b: away.b, c: away.c, top: aw
 
 // ---------- the sheet of a sermon ----------
 // Always NW units wide and as long as the writing on it, so it looks the same however the tablet is held.
-const NW = 640, HEAD = 52; // HEAD: CSS px of the bar above the sheet
+const NW = 640, HEAD = 64; // HEAD: CSS px of the bar above the sheet
 let sermon = null, sermons = []; // the one that is open, and all of them
-const pad = { s: 1, vh: 1, top: 0, high: 0, end: 0 }; // end: the lowest point of the writing
+const pad = { s: 1, vh: 1, top: 0, high: 0, end: 0, big: false }; // end: the lowest point of the writing; big: the sheet covers the text too
 const toNote = (X, Y) => [X / pad.s, Y / pad.s + pad.top];
 function measureNote() {
   let end = 0;
@@ -275,12 +287,31 @@ function drawNote() {
 const verses = r => r.v1 ? `:${r.v1}${r.v2 > r.v1 ? '-' + r.v2 : ''}` : '';
 const passage = r => r.v1 ? `${books[r.b - 1].n} ${r.c}${verses(r)}` : name(r.b, r.c);
 const today = () => new Date().toLocaleDateString('sv');
+const dayKind = r => { const [, m, d] = r.date.split('-').map(Number); return [`${m}/${d}`, r.kind]; };
 function drawHead() {
-  const [, m, d] = sermon.date.split('-').map(Number);
-  $('nday').textContent = `${m}/${d} ${sermon.kind}`;
   $('nhome').textContent = passage(sermon);
-  $('nname').textContent = [sermon.title, sermon.who].filter(Boolean).join(' · ');
+  $('ntitle').textContent = sermon.title || '제목 없음';
+  $('nname').textContent = [dayKind(sermon).filter(Boolean).join(' '), sermon.who].filter(Boolean).join(', ');
 }
+// The index tabs: the reader's own study and every sermon on this chapter, newest first. The open sermon keeps its tab
+// in other chapters too. What does not fit is in the list behind the last tab.
+function drawTabs() {
+  const here = newest(sermons.filter(r => r.b === prefs.b && r.c === prefs.c)), list = here.slice(0, 4);
+  if (sermon && !list.some(r => r.id === sermon.id)) list.splice(3, 1, sermons.find(r => r.id === sermon.id));
+  const tab = (at, on, a, b = '', label = '') => `<button class="tab" ${at} aria-pressed="${on}" ${label && `aria-label="${label}"`}><b>${a}</b>${b && `<span>${b}</span>`}</button>`;
+  const html = tab('data-own', !sermon, '내 연구') + list.map(r => tab(`data-tab="${r.id}"`, r.id === sermon?.id, ...dayKind(r), `${dateText(r.date)} ${r.kind} 설교 필기`)).join('')
+    + (here.some(r => !list.includes(r)) ? '<button class="tab add" data-rest><b>더 보기</b></button>' : '') + '<button class="tab add" data-add><b>+ 설교</b></button>';
+  if (html !== drawTabs.now) $('tabs').innerHTML = drawTabs.now = html;
+}
+$('tabs').onclick = e => {
+  const d = e.target.closest('button')?.dataset;
+  if (!d) return;
+  if ('add' in d) return editSermon();
+  if ('rest' in d) { hereOnly = true; return openOver('sermons'); }
+  if ('own' in d) return sermon ? void openSermon(null).catch(lost) : closeOver();
+  if (d.tab === sermon?.id) return $('nhome').click();
+  openSermon(sermons.find(r => r.id === d.tab)).catch(lost);
+};
 async function openSermon(r, end) { // null goes back to the reader's own study; end: show where the writing stopped
   await load('n/' + (r?.id || '')); // before anything can be written on it
   sermon = r;
@@ -290,22 +321,23 @@ async function openSermon(r, end) { // null goes back to the reader's own study;
   showBack();
   stopScroll();
   closeOver();
-  Object.assign(pad, { top: end ? 1e9 : 0, end: 0 });
+  Object.assign(pad, { top: end ? 1e9 : 0, end: 0, big: false });
+  $('nwide').textContent = '크게';
   if (r) { drawHead(); goHome(); } else { drawPage(); layout(); }
   drawNote();
   if (end) { pad.top = 1e9; placeNote(); }
   drawTools();
 }
 const goHome = () => go(sermon.b, sermon.c, sermon.v1 || 1, sermon.v1 > 1);
-$('nhome').onclick = () => { away = null; showBack(); sheet = null; goHome(); };
+$('nhome').onclick = () => { away = null; showBack(); sheet = null; closeOver(); goHome(); };
 $('nedit').onclick = () => editSermon({ ...sermon });
-$('nshut').onclick = () => openSermon(null).catch(lost);
+$('nwide').onclick = () => { stopScroll(); pad.big = !pad.big; $('nwide').textContent = pad.big ? '본문 보기' : '크게'; layout(); };
 const lost = e => { console.error(e); toast('설교 필기를 열지 못했어요. 앱을 다시 열어 주세요'); };
 let slideNote = null; // one finger moving the sheet
 function onNote(e) {
   const type = { pointerdown: 'down', pointermove: 'move', pointerup: 'up', pointercancel: 'cancel' }[e.type];
   const o = $('nstage').getBoundingClientRect(), X = e.clientX - o.left, Y = e.clientY - o.top;
-  if (type === 'down') showTools(false);
+  if (type === 'down') showBar('');
   if (type === 'down' && drawerOpen) { dead = e.pointerId; slide(false); }
   if (e.pointerId === dead) { if (type === 'up' || type === 'cancel') dead = null; return; }
   if (e.pointerType !== 'touch') {
@@ -480,9 +512,17 @@ function endPen(e, tap) {
   if (note) { measureNote(); placeNote(); }
   if (words) openWords(prefs.b, +n.dataset.c, +n.dataset.v).catch(failed);
 }
+// After writing, undo is within reach for four seconds. It always stays in the row at the top too.
+let undoTimer;
+function offerUndo() {
+  $('undo').hidden = !undos.length;
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(() => { $('undo').hidden = true; }, 4000);
+}
 function undo() {
   const last = undos.pop();
   if (!last) return;
+  offerUndo();
   const [key, list] = last, [, b, n] = key.split('/');
   put(key, list);
   if (key[0] === 'n') return drawNote(), drawTools();
@@ -492,10 +532,10 @@ function undo() {
   drawTools();
 }
 
-function icon(k, w, on) {
-  const nib = prefs.nibs[k], col = k === 'marker' ? PALE[nib.c] : on ? '#fff' : INK[nib.c], p = [], f = [];
+function icon(k, w) {
+  const nib = prefs.nibs[k], col = k === 'marker' ? PALE[nib.c] : INK[nib.c], p = [], f = [];
   let d = '';
-  if (k === 'rub') d = '<path d="M17 19l10-13 12 7-7 10H20z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>';
+  if (k === 'rub') d = '<path d="M17 19l10-13 12 7-7 10H20z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>';
   else if (k === 'text') d = `<rect x="8" y="4" width="36" height="21" rx="3" fill="${MARKS[nib.c]}"/><path d="M20 9h12M26 9v12" stroke="#14202b" stroke-width="2.2" fill="none"/>`;
   else {
     for (let i = 0; i <= 20; i++) { p.push(5 + i * 2.1, 14 - 6 * Math.sin(i / 20 * 6.28)); f.push(0.12 + 0.7 * Math.sin(i / 20 * 3.14)); }
@@ -505,38 +545,44 @@ function icon(k, w, on) {
   }
   return `<svg width="52" height="28" viewBox="0 0 52 28" aria-hidden="true">${d}</svg>`;
 }
+let bar = '', nib = false; // bar: '' while the row at the top is out of sight, 'main' or 'pens'; nib: widths instead of colours
 function drawTools() {
-  const t = prefs.tool, cs = t === 'marker' ? PALE : t === 'text' ? MARKS : t === 'rub' ? [] : INK;
-  $('tools').innerHTML = Object.keys(PENS).map(k => `<button class="tool" data-t="${k}" aria-pressed="${t === k}">${icon(k, prefs.nibs[k].w, t === k)}${PENS[k][0]}</button>`).join('')
-    + `<div id="inks">${cs.map((c, i) => `<button data-c="${i}" aria-label="색 ${i + 1}" aria-pressed="${prefs.nibs[t].c === i}" style="--c:${c}"><i></i></button>`).join('')}</div>`
-    + `<button class="act" data-undo ${undos.length ? '' : 'disabled'}>되돌리기</button><button class="act" data-shut>닫기</button>`;
-  $('pen').innerHTML = icon(t, prefs.nibs[t].w);
+  const t = prefs.tool, cs = t === 'marker' ? PALE : t === 'text' ? MARKS : t === 'rub' ? [] : INK, thick = !!PENS[t][1];
+  $('tools').innerHTML = Object.keys(PENS).map(k => `<button class="tool" data-t="${k}" aria-pressed="${t === k}">${icon(k, prefs.nibs[k].w)}${PENS[k][0]}</button>`).join('')
+    + `<div id="inks">${nib && thick ? WIDTHS.map((_, i) => `<button data-n="${i}" aria-label="굵기 ${i + 1}" aria-pressed="${prefs.nibs[t].w === i}">${icon(t, i)}</button>`).join('')
+      : cs.map((c, i) => `<button data-c="${i}" aria-label="색 ${i + 1}" aria-pressed="${prefs.nibs[t].c === i}" style="--c:${c}"><i></i></button>`).join('')}</div>`
+    + `<button class="key" data-nib ${thick ? '' : 'disabled'}>${nib && thick ? '색' : '굵기'}</button><button class="key" data-shut>닫기</button>`;
+  $('pen').innerHTML = icon(t, prefs.nibs[t].w) + '펜';
   $('pen').setAttribute('aria-label', `필기 도구 열기, 지금 ${PENS[t][0]}`);
-  $('undo').hidden = !undos.length;
+  $('undoKey').disabled = !undos.length;
+  if (!undos.length) $('undo').hidden = true;
 }
-// The tools stay out of sight behind the pen button, slide in from the left, and leave as soon as the page is touched.
-function showTools(open) { $('tools').classList.toggle('open', open); $('tools').inert = !open; if (!open) drawNib(false); }
-$('pen').onclick = () => showTools(true);
-$('undo').onclick = undo;
-function drawNib(open) {
-  $('nib').hidden = !open;
-  if (open) $('nib').innerHTML = WIDTHS.map((_, i) => `<button data-n="${i}" aria-label="굵기 ${i + 1}" aria-pressed="${prefs.nibs[prefs.tool].w === i}">${icon(prefs.tool, i)}</button>`).join('');
+// The row at the top stays out of sight. It is pulled down from the edge, and leaves as soon as the page is touched.
+function showBar(what) {
+  bar = what;
+  $('top').classList.toggle('open', !!what);
+  $('top').inert = !what;
+  if (what) for (const [id, is] of [['main', 'main'], ['tools', 'pens']]) { $(id).classList.toggle('off', what !== is); $(id).inert = what !== is; }
+  if (nib) { nib = false; drawTools(); }
 }
+$('grip').onclick = () => showBar('main');
+$('pen').onclick = () => showBar('pens');
+$('undoKey').onclick = undo;
+$('undo').onclick = e => { if (!cur && !(e.pointerType === 'touch' && e.timeStamp - penAt < 300)) undo(); }; // not a hand resting there while writing
+$('place').onclick = () => slide(!drawerOpen);
+$('find').onclick = () => { openOver('find'); $('word').focus(); };
+$('menu').onclick = () => openOver('menu');
 $('tools').onclick = e => {
   const d = e.target.closest('button')?.dataset;
   if (!d) return;
-  if (d.t) {
-    const again = d.t === prefs.tool && PENS[d.t][1];
-    prefs.tool = d.t;
-    drawNib(again && $('nib').hidden);
-  } else if (d.c) prefs.nibs[prefs.tool].c = +d.c;
-  else if ('undo' in d) undo();
-  else return showTools(false);
-  if (d.c) drawNib(!$('nib').hidden);
+  if ('shut' in d) return showBar('');
+  if (d.t) { nib = d.t === prefs.tool && !nib; prefs.tool = d.t; }
+  else if (d.c) prefs.nibs[prefs.tool].c = +d.c;
+  else if (d.n) { prefs.nibs[prefs.tool].w = +d.n; nib = false; }
+  else if ('nib' in d) nib = !nib;
   savePrefs();
   drawTools();
 };
-$('nib').onclick = e => { const d = e.target.closest('button')?.dataset; if (!d) return; prefs.nibs[prefs.tool].w = +d.n; savePrefs(); drawTools(); drawNib(false); };
 
 // ---------- touch ----------
 const filter = createTouchFilter();
@@ -553,7 +599,7 @@ function fling(v, move) { // v: px per ms; goes on until it is slow or move() re
   glide = requestAnimationFrame(step);
 }
 function pull(dx, dy) { // moves the page by screen pixels
-  if (near && !near.wide) near.x = clamp(near.x + dx, view.aw * (1 - near.z), 0);
+  if (near && !near.wide) near.x = inside(near.x + dx, near.z);
   const was = prefs.top;
   prefs.top -= dy / scale();
   place();
@@ -640,16 +686,16 @@ function onFingers(e, type, X, Y) {
     pinched = true;
   }
   const z = clamp(pinch.z * d / pinch.d, 1, 6);
-  near = z > 1.03 ? { z, x: clamp(mx - pinch.px * view.s * z - z * view.x, view.aw * (1 - z), 0) } : null;
+  near = z > 1.03 ? { z, x: inside(mx - pinch.px * view.s * z - z * view.x, z) } : null;
   prefs.top = pinch.py - my / scale();
   place();
 }
 let dead = null;
 function onPointer(e) {
-  if (e.target.closest?.('#fitBtn,#back') || e.pointerType !== 'touch' && e.target.closest?.('#grip')) return;
+  if (e.target.closest?.('button:not(.n)')) return;
   const type = { pointerdown: 'down', pointermove: 'move', pointerup: 'up', pointercancel: 'cancel' }[e.type];
   const o = $('stage').getBoundingClientRect(), X = e.clientX - o.left, Y = e.clientY - o.top, pen = e.pointerType !== 'touch';
-  if (type === 'down') showTools(false);
+  if (type === 'down') showBar('');
   if (type === 'down' && drawerOpen) { dead = e.pointerId; slide(false); }
   if (e.pointerId === dead) { if (type === 'up' || type === 'cancel') dead = null; return; } // the touch that closed the drawer does nothing else
   if (e.pointerType === 'pen') { penAt = e.timeStamp; stopScroll(); }
@@ -665,6 +711,41 @@ function onPointer(e) {
   if (n) openWords(prefs.b, +n.dataset.c, +n.dataset.v).catch(failed);
 }
 for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) $('stage').addEventListener(t, onPointer);
+// A finger pulls the row down from the top edge and pushes it back up. The row follows it. Until the stroke is clearly
+// one of these, the page gets the touch as usual, so a tap on a verse number there still works.
+let tug = null;
+function onTug(e) {
+  if (e.pointerType !== 'touch') return;
+  const y = e.clientY - $('app').getBoundingClientRect().top, high = $('top').offsetHeight;
+  if (e.type === 'pointerdown') {
+    const palm = cur || e.timeStamp - penAt < LIMITS.penGuard || Math.max(e.width, e.height) > filter.opts.maxSize;
+    tug = !tug && !palm && !tips.size && !drawerOpen && y < (bar || !view.land ? high : 48) ? { id: e.pointerId, x: e.clientX, y, on: false } : null;
+    return;
+  }
+  if (tug?.id !== e.pointerId) return;
+  const dy = y - tug.y, was = bar;
+  if (e.type === 'pointermove') {
+    if (!tug.on) {
+      if (Math.hypot(e.clientX - tug.x, dy) < 9) return;
+      if (Math.abs(dy) < Math.abs(e.clientX - tug.x) || (was ? dy > 0 : dy < 0)) { tug = null; return; }
+      tug.on = true;
+      tips.delete(e.pointerId);
+      drag = pinch = null;
+      filter.handle({ type: 'cancel', id: e.pointerId, kind: 'touch', x: 0, y: 0, size: 0, t: e.timeStamp });
+      if (!was) for (const id of ['main', 'tools']) $(id).classList.toggle('off', id === 'tools');
+    }
+    e.stopPropagation();
+    $('top').style.cssText = `transition:none;transform:translateY(${clamp((was ? 0 : -high) + dy, -high, 0)}px)`;
+    return;
+  }
+  const on = tug.on;
+  tug = null;
+  if (!on) return;
+  e.stopPropagation();
+  $('top').style.cssText = '';
+  if (e.type === 'pointerup' && Math.abs(dy) > 20) showBar(was ? '' : 'main');
+}
+for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) $('app').addEventListener(t, onTug, true);
 let rolled = 0, rollAt = 0;
 $('stage').addEventListener('wheel', e => {
   if (e.ctrlKey || cur) return;
@@ -685,7 +766,7 @@ $('stage').addEventListener('wheel', e => {
 $('lines').onclick = e => { const n = e.target.closest('.n'); if (n && !e.detail) openWords(prefs.b, +n.dataset.c, +n.dataset.v).catch(failed); }; // keyboard only; touch and pen come through onPointer
 $('app').addEventListener('contextmenu', e => { if (!e.target.matches?.('input')) e.preventDefault(); });
 addEventListener('keydown', e => {
-  if (e.key === 'Escape') drawerOpen ? slide(false) : over ? closeOver() : sheet && closeWords();
+  if (e.key === 'Escape') bar ? showBar('') : drawerOpen ? slide(false) : over ? closeOver() : sheet && closeWords();
   if (e.target.matches?.('input, select')) return;
   if (over || drawerOpen) return;
   if (e.key === 'ArrowRight') turn(1);
@@ -697,9 +778,8 @@ addEventListener('keydown', e => {
 
 // ---------- choosing, searching, backup ----------
 let over = '', genre = '', query = '', found = [], shown = 50, flat;
-function openOver(what) { slide(false); over = what; showTools(false); $('overbar').hidden = $('over').hidden = false; $('overname').textContent = { find: '찾기', menu: '메뉴', psalms: '시편 분류', text: '본문 불러오기', sermons: '설교', sermon: form?.fresh ? '새 설교' : '설교 정보' }[what]; $('over').scrollTop = 0; drawNib(false); drawOver(); }
-function closeOver() { over = ''; $('overbar').hidden = $('over').hidden = true; document.activeElement?.blur(); }
-$('grip').onclick = () => slide(!drawerOpen);
+function openOver(what) { slide(false); over = what; showBar(''); $('overbar').hidden = $('over').hidden = false; $('overname').textContent = { find: '찾기', menu: '메뉴', psalms: '시편 분류', text: '본문 불러오기', sermons: '설교', sermon: form?.fresh ? '새 설교' : '설교 정보' }[what]; $('over').dataset.is = what; $('over').scrollTop = 0; drawOver(); layout(true); }
+function closeOver() { if (!over) return; over = ''; $('overbar').hidden = $('over').hidden = true; document.activeElement?.blur(); layout(true); }
 $('shut').onclick = closeOver;
 const notedChapters = b => new Set(shownNotes().map(k => k.split('/')).filter(k => +k[1] === b).map(k => +k[2]));
 function drawOver() {
@@ -720,11 +800,11 @@ function drawOver() {
     search();
   } else if (over === 'menu') {
     const n = noted.size + sermons.length, last = prefs.backup ? new Date(prefs.backup).toLocaleDateString('ko-KR') : '없음';
-    box.innerHTML = `<div class="menu"><h3>본문</h3><p>지금 본문: ${books === own ? OWN + ' (내 파일)' : '개역한글'}. ${own ? '필기는 본문마다 따로 저장돼요.' : `가지고 있는 ${OWN} 파일(txt, csv)을 불러오면 기본 본문으로 써요. 파일은 이 탭에만 저장되고 인터넷에 올라가지 않아요.`}</p>
+    box.innerHTML = `<div class="menu"><div class="row"><button data-list>설교 모두 보기</button><button data-psalms>시편 분류</button></div><h3>본문</h3><p>지금 본문: ${books === own ? OWN + ' (내 파일)' : '개역한글'}. ${own ? '필기는 본문마다 따로 저장돼요.' : `가지고 있는 ${OWN} 파일(txt, csv)을 불러오면 기본 본문으로 써요. 파일은 이 탭에만 저장되고 인터넷에 올라가지 않아요.`}</p>
       <div class="row">${own ? `<button data-swap>${books === own ? '개역한글로' : OWN + '으로'} 보기</button>` : ''}<button data-text>${own ? '다른 파일 불러오기' : OWN + ' 파일 불러오기'}</button></div>
       <h3>백업</h3><p>필기와 색칠은 이 탭에만 저장돼요. 앱이나 Chrome 데이터를 지우면 함께 사라지니 가끔 파일로 남겨 주세요.</p>
       <div class="row"><button data-save ${n ? '' : 'disabled'}>백업 파일 만들기</button><button data-load>백업 가져오기</button></div><p class="quiet">마지막 백업: ${last}. 가져오기는 지금 필기에 더하기만 하고 지우지 않아요.${own ? ` 백업 파일에는 ${OWN} 본문도 들어 있으니 다른 사람에게 보내지 마세요.` : ''}</p>
-      <h3>쓰는 법</h3><p>펜은 쓰고, 손가락으로 위아래로 밀면 스크롤, 본문 위에서 옆으로 밀면 앞뒤 장으로 가요. 갈 장의 이름이 진해졌을 때 떼면 넘어가고, 되돌아오면 취소돼요. 왼쪽 끝에서 오른쪽으로 밀거나 끝에 있는 회색 손잡이를 누르면 책, 장, 절, 찾기, 메뉴가 나와요. 키보드는 화살표로 움직여요. <b>설교</b>를 누르면 설교마다 따로 필기할 수 있어요. 절 번호를 누르면 원어가 열려요. 두 손가락으로 벌리면 커져요. 왼쪽 아래 펜을 누르면 필기 도구가 나와요. 고른 펜을 한 번 더 누르면 굵기를 바꿀 수 있어요.</p>
+      <h3>쓰는 법</h3><p>위 끝에서 아래로 밀거나 위에 있는 짧은 선을 누르면 책 고르기, 찾기, 펜, 메뉴가 나와요. 쓰기 시작하면 다시 들어가요. 펜으로 쓰고 나면 왼쪽 아래에 되돌리기가 잠깐 나와요.</p><p>손가락으로 위아래로 밀면 스크롤, 본문 위에서 옆으로 밀면 앞뒤 장으로 가요. 갈 장의 이름이 진해졌을 때 떼면 넘어가고, 되돌아오면 취소돼요. 왼쪽 끝에서 오른쪽으로 밀면 책, 장, 절을 골라요. 두 손가락으로 벌리면 커져요. 절 번호를 누르면 원어가 열려요.</p><p>종이 옆의 <b>색인 탭</b>으로 내 연구와 설교 필기를 오가요. 같은 본문이라도 설교마다 새 종이에 따로 저장돼요.</p>
       <h3>자료</h3><p class="quiet">본문: 성경전서 개역한글판 (대한성서공회, 1961). 시편 표제는 한글 본문에 들어 있지 않아 원어 칸에서만 보여요.<br>
       히브리어: Westminster Leningrad Codex, 문법 표시는 Open Scriptures Hebrew Bible (CC BY 4.0).<br>헬라어: Robinson-Pierpont 비잔틴 본문 (2018). 개역한글이 따른 본문과 다른 곳이 있어요.<br>
       사전: Strong's Dictionaries, Open Scriptures (CC BY-SA). 짧은 한국어 뜻은 AI 번역이라 틀릴 수 있어요. 한글 발음은 규칙으로 만든 신학교식 읽기예요(히브리어는 ב를 늘 ㅂ으로, 헬라어는 에라스무스식). 실제 발음과 조금 다르고, 드물게 틀릴 수 있어요. 같은 조건(CC BY-SA)으로 나눠요.<br>절 맞춤: Copenhagen Alliance (CC BY-SA 4.0). 모음: crizin/bible-db.<br>글꼴: IBM Plex Sans KR, Noto Serif (SIL OFL 1.1).</p></div>`;
@@ -786,6 +866,7 @@ async function keepSermon() {
   if (fresh) return openSermon(r);
   sermon = r;
   drawHead();
+  drawTabs();
   closeOver();
 }
 async function dropSermon(r) {
@@ -858,7 +939,7 @@ function readyDrawer() {
   drawDrawer(true);
 }
 function slide(open) {
-  if (open && !drawerOpen) { if (over) closeOver(); showTools(false); stopScroll(); readyDrawer(); }
+  if (open && !drawerOpen) { closeOver(); showBar(''); stopScroll(); readyDrawer(); }
   drawerOpen = open;
   $('drawer').inert = !open;
   push(open ? $('drawer').offsetWidth : 0);
@@ -883,9 +964,6 @@ function drawDrawer(jump) {
 $('drawer').onclick = e => {
   const t = e.target.closest('button'), d = t?.dataset;
   if (!d) return;
-  if (t.id === 'find') { openOver('find'); return $('word').focus(); }
-  if (t.id === 'menu') return openOver('menu');
-  if (t.id === 'sermons') { hereOnly = false; return openOver('sermons'); }
   if (t.id === 'genres') { genre = ''; return openOver('psalms'); }
   const visit = (v, show) => { sheet = away = null; showBack(); go(pick.b, pick.c, v, show); };
   if ('k' in d) {
@@ -901,17 +979,15 @@ $('drawer').onclick = e => {
   } else if (d.c) { pick.c = +d.c; visit(1, false); drawDrawer(); }
   else if (d.v) { visit(+d.v, true); slide(false); }
 };
-// Both slide out from the left, so a stroke to the left puts them back.
-for (const [id, shut] of [['drawer', slide], ['tools', showTools]]) {
-  let from = null;
-  $(id).addEventListener('pointerdown', e => { from = e.pointerType === 'touch' ? [e.clientX, e.clientY] : null; });
-  $(id).addEventListener('pointermove', e => { if (from && e.clientX - from[0] < -50 && Math.abs(e.clientY - from[1]) < 40) { from = null; shut(false); } });
-}
+// It slides out from the left, so a stroke to the left puts it back.
+let wipe = null;
+$('drawer').addEventListener('pointerdown', e => { wipe = e.pointerType === 'touch' ? [e.clientX, e.clientY] : null; });
+$('drawer').addEventListener('pointermove', e => { if (wipe && e.clientX - wipe[0] < -50 && Math.abs(e.clientY - wipe[1]) < 40) { wipe = null; slide(false); } });
 // In the installed app a swipe from the very edge is Android's "back". It closes what is open, or brings out the drawer.
 if (matchMedia('(display-mode: standalone)').matches) {
   addEventListener('click', () => { if (history.state !== 'in') history.pushState('in', ''); }, true);
   addEventListener('pointerup', () => { if (history.state !== 'in') history.pushState('in', ''); }, true);
-  addEventListener('popstate', () => { if (drawerOpen) slide(false); else if (over) closeOver(); else if (sheet) closeWords(); else slide(true); });
+  addEventListener('popstate', () => { if (bar) showBar(''); else if (drawerOpen) slide(false); else if (over) closeOver(); else if (sheet) closeWords(); else slide(true); });
 }
 
 function search() {
@@ -934,6 +1010,8 @@ $('over').onclick = e => {
   const d = e.target.closest('button')?.dataset;
   if (!d) return;
   if ('new' in d) return editSermon();
+  if ('list' in d) { hereOnly = false; return openOver('sermons'); }
+  if ('psalms' in d) { genre = ''; return openOver('psalms'); }
   if ('here' in d) { hereOnly = !hereOnly; return drawOver(); }
   if (d.open) return void openSermon(sermons.find(r => r.id === d.open)).catch(lost);
   if (d.kind) { form.kind = form.kind === d.kind ? '' : d.kind; form.auto = false; return fillForm(); }
@@ -992,6 +1070,7 @@ $('file').onchange = async () => {
     if (fresh.length) await db('readwrite', s => { for (const r of fresh) s.put(r, r.id); }, 'sermons');
     sermons = [...sermons, ...fresh];
     const ids = new Set(sermons.map(r => r.id));
+    drawTabs();
     let left = 0;
     const fit = Object.entries(d.notes).map(([k, l]) => { const ok = fitting(k, l, d.own && !other ? own : null, ids); left += l.length - ok.length; return [k, ok]; }).filter(([, l]) => l.length);
     for (const [k, list] of fit.flatMap(([k, l]) => k[0] === 'i' ? upgrade(k, l) : [[k, l]])) {
@@ -1044,6 +1123,7 @@ try {
   new ResizeObserver(() => { near = null; layout(); }).observe($('app'));
   for (const k of await db('readonly', s => s.getAllKeys())) noted.add(k);
   sermons = await db('readonly', s => s.getAll(), 'sermons');
+  drawTabs();
   const going = sermons.find(r => r.id === prefs.sermon && r.date === today()); // a sermon from another day does not come back by itself
   if (going) await openSermon(going, true); else prefs.sermon = '';
   navigator.storage?.persist?.().catch(() => {});

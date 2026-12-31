@@ -40,6 +40,10 @@ assert.equal(at('up', 2, 'touch', 600, 300, 90, 2090).tap, false, 'a palm is not
 at('down', 3, 'pen', 100, 100, 1, 4000); at('up', 3, 'pen', 160, 100, 1, 4300);
 at('down', 4, 'touch', 600, 300, 20, 4500);
 assert.equal(at('up', 4, 'touch', 600, 300, 20, 4590).tap, false, 'nothing right after the pen');
+for (const [id, dx, dy, want] of [[5, 0, -120, 'up'], [6, -120, 10, 'left'], [7, 120, 0, 'right'], [8, 90, 90, '']]) {
+  at('down', id, 'touch', 600, 300, 20, id * 2000); at('move', id, 'touch', 600 + dx, 300 + dy, 20, id * 2000 + 100);
+  assert.equal(at('up', id, 'touch', 600 + dx, 300 + dy, 20, id * 2000 + 200).swipe, want);
+}
 assert.equal(zone(100, 100, 800, 1000, 'touch'), 'prev');
 // The user's own text: every file style gives the same verses, and nothing unreadable goes unnoticed.
 const base = JSON.parse(readFileSync(new URL('data/text.json', import.meta.url))).books;

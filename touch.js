@@ -48,10 +48,11 @@ export function createTouchFilter() {
     const ms = e.t - c.t;
     if (e.type === 'cancel') reject(c, '시스템이 취소');
     if (ms > (c.kind === 'touch' ? LIMITS.longTouch : 700)) reject(c, '오래 닿음');
-    // A quick upright stroke of one fingertip; the caller decides whether it means anything.
+    // A quick straight stroke of one fingertip; the caller decides whether it means anything.
     const dx = e.x - c.x, dy = e.y - c.y;
     const swipe = c.kind === 'touch' && c.why === '움직임' && c.size <= opts.maxSize && ms < 800
-      && Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx) * 1.5 ? (dy > 0 ? 'down' : 'up') : '';
+      ? Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx) * 1.5 ? (dy > 0 ? 'down' : 'up')
+        : Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 ? (dx > 0 ? 'right' : 'left') : '' : '';
     if (opts.penOnly && c.kind === 'touch') reject(c, '펜 전용');
     return { tap: !c.why, swipe, why: c.why, kind: c.kind, x: c.x, y: c.y, size: c.size, ms };
   }

@@ -437,6 +437,7 @@ function onPointer(e) {
     return;
   }
   onPinch(e, type, X, Y);
+  if (r?.swipe && !pinched && !near) return turn(r.swipe === 'up' || r.swipe === 'left' ? 1 : -1);
   if (!r?.tap || pinched) return;
   const n = document.elementsFromPoint(e.clientX, e.clientY).find(q => q.classList.contains('n'));
   if (n) return void openWords(prefs.b, +n.dataset.c, +n.dataset.v).catch(failed);
@@ -445,6 +446,18 @@ function onPointer(e) {
   if (act) turn(act === 'next' ? 1 : -1);
 }
 for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) $('stage').addEventListener(t, onPointer);
+// The wheel turns pages too. A touchpad keeps sending events after the fingers lift, hence the pause between turns.
+let rolled = 0, rollAt = 0, turnAt = 0;
+$('stage').addEventListener('wheel', e => {
+  if (e.ctrlKey) return;
+  if (near) { near.x = clamp(near.x - e.deltaX, view.aw * (1 - near.z), 0); near.y = clamp(near.y - e.deltaY, view.ah * (1 - near.z), 0); return place(); }
+  rolled = e.timeStamp - rollAt > 200 ? e.deltaY : rolled + e.deltaY;
+  rollAt = e.timeStamp;
+  if (cur || Math.abs(rolled) < 50 || e.timeStamp - turnAt < 450) return;
+  turnAt = e.timeStamp;
+  turn(rolled > 0 ? 1 : -1);
+  rolled = 0;
+}, { passive: true });
 $('lines').onclick = e => { const n = e.target.closest('.n'); if (n && !e.detail) openWords(prefs.b, +n.dataset.c, +n.dataset.v).catch(failed); }; // keyboard only; touch and pen come through onPointer
 $('app').addEventListener('contextmenu', e => { if (e.target.id !== 'word') e.preventDefault(); });
 addEventListener('keydown', e => {
@@ -505,7 +518,7 @@ function drawOver() {
       <div class="row">${own ? `<button data-swap>${books === own ? '개역한글로' : OWN + '으로'} 보기</button>` : ''}<button data-text>${own ? '다른 파일 불러오기' : OWN + ' 파일 불러오기'}</button></div>
       <h3>백업</h3><p>필기와 색칠은 이 탭에만 저장돼요. 앱이나 Chrome 데이터를 지우면 함께 사라지니 가끔 파일로 남겨 주세요.</p>
       <div class="row"><button data-save ${n ? '' : 'disabled'}>백업 파일 만들기</button><button data-load>백업 가져오기</button></div><p class="quiet">마지막 백업: ${last}. 가져오기는 지금 필기에 더하기만 하고 지우지 않아요.${own ? ` 백업 파일에는 ${OWN} 본문도 들어 있으니 다른 사람에게 보내지 마세요.` : ''}</p>
-      <h3>쓰는 법</h3><p>펜은 쓰고, 손가락은 화면 왼쪽과 오른쪽을 눌러 넘겨요. 절 번호를 누르면 원어가 열려요. 두 손가락으로 벌리면 커져요. 고른 펜을 한 번 더 누르면 굵기를 바꿀 수 있어요.</p>
+      <h3>쓰는 법</h3><p>펜은 쓰고, 손가락으로 밀거나 화면 왼쪽과 오른쪽을 눌러 넘겨요. 마우스 휠로도 넘어가요. 절 번호를 누르면 원어가 열려요. 두 손가락으로 벌리면 커져요. 고른 펜을 한 번 더 누르면 굵기를 바꿀 수 있어요.</p>
       <h3>자료</h3><p class="quiet">본문: 성경전서 개역한글판 (대한성서공회, 1961). 시편 표제는 한글 본문에 들어 있지 않아 원어 칸에서만 보여요.<br>
       히브리어: Westminster Leningrad Codex, 문법 표시는 Open Scriptures Hebrew Bible (CC BY 4.0).<br>헬라어: Robinson-Pierpont 비잔틴 본문 (2018). 개역한글이 따른 본문과 다른 곳이 있어요.<br>
       사전: Strong's Dictionaries, Open Scriptures (CC BY-SA). 짧은 한국어 뜻은 AI 번역이라 틀릴 수 있어요. 같은 조건(CC BY-SA)으로 나눠요.<br>절 맞춤: Copenhagen Alliance (CC BY-SA 4.0). 모음: crizin/bible-db.<br>글꼴: IBM Plex Sans KR, Noto Serif (SIL OFL 1.1).</p></div>`;

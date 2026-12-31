@@ -77,16 +77,17 @@ let view = { land: false, aw: 1, ah: 1, vh: 1, s: 1, x: 0 }, near = null, sheet 
 const scale = () => view.s * (near?.z || 1), shift = () => near ? near.x + near.z * view.x : view.x;
 function layout(move) {
   const app = $('app'), W = app.clientWidth, H = app.clientHeight, land = W > H;
-  const l = prefs.low ? 0 : 72, b = prefs.low ? 76 : 0, aw = W - l, ah = H - 56 - b;
+  const l = prefs.low ? 0 : 72, b = prefs.low ? 76 : 0, aw = W - l, ah = H - b;
   const s = Math.min(1.25, (land ? aw - 320 : aw) / PW), open = !!sheet, low = Math.round(ah * 0.48);
   app.className = `${prefs.low ? 'low' : 'left'} ${land ? 'land' : 'port'}`;
   if (drawerOpen) push($('drawer').offsetWidth);
   view = { land, aw, ah, vh: open && !land ? ah - low : ah, s, x: land && open ? 0 : (aw - PW * s) / 2 };
-  Object.assign($('stage').style, { left: l + 'px', top: '56px', width: aw + 'px', height: ah + 'px' });
+  Object.assign($('stage').style, { left: l + 'px', top: 0, width: aw + 'px', height: ah + 'px' });
   app.style.setProperty('--aside', 1 - (l + view.x + 24 * view.s) / $('drawer').offsetWidth); // the empty left margin goes under the drawer
+  app.style.setProperty('--cover', (land && open ? aw - PW * s : 0) + 'px');
   $('pan').hidden = !open;
   Object.assign($('pan').style, land
-    ? { left: l + PW * s + 'px', right: 0, top: '56px', bottom: b + 'px', height: 'auto', borderLeft: '1px solid var(--line)', borderTop: 0 }
+    ? { left: l + PW * s + 'px', right: 0, top: 0, bottom: b + 'px', height: 'auto', borderLeft: '1px solid var(--line)', borderTop: 0 }
     : { left: l + 'px', right: 0, top: 'auto', bottom: b + 'px', height: low + 'px', borderLeft: 0, borderTop: '1px solid var(--line)' });
   place(move);
 }
@@ -95,6 +96,7 @@ function place(move) {
   prefs.top = clamp(prefs.top, 0, Math.max(0, high - seen));
   $('page').classList.toggle('move', !!move);
   $('page').style.transform = `translate(${shift()}px,${-prefs.top * S}px) scale(${S})`;
+  $('at').hidden = prefs.top < 3 * ROW; // the chapter's own title is out of sight
   $('bar').hidden = seen >= high;
   Object.assign($('bar').style, { top: prefs.top / high * view.vh + 'px', height: seen / high * view.vh + 'px' });
   $('fitBtn').hidden = !near;
@@ -142,10 +144,9 @@ function drawPage(slide = 0) {
   const key = inkKey();
   Promise.all([key, markKey(prefs.c)].map(load)).then(() => { if (key === inkKey()) { drawMarks(); drawInk(); } })
     .catch(e => { console.error(e); toast('저장된 필기를 읽지 못했어요. 앱을 다시 열어 주세요'); });
-  $('where').textContent = name(prefs.b, prefs.c) + ' ▾';
-  $('prev').disabled = prefs.b === 1 && prefs.c === 1;
+  $('at').textContent = document.title = name(prefs.b, prefs.c);
   savePrefs();
-  if (slide && !matchMedia('(prefers-reduced-motion:reduce)').matches) for (const id of ['lines', 'gm', 'gi']) $(id).animate([{ transform: `translateX(${slide * 60}px)`, opacity: 0 }, {}], { duration: 200, easing: 'ease-out' });
+  if (slide && !matchMedia('(prefers-reduced-motion:reduce)').matches) for (const id of ['lines', 'gm', 'gi']) $(id).animate([{ transform: `translateX(${slide * 40}px)`, opacity: 0 }, {}], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
 }
 function drawMarks(extra) { // extra: [{c, v, s, e, k}] while the pen is still moving
   for (const line of lineEls) {
@@ -192,27 +193,29 @@ function turn(d) { // to the next or previous chapter
   if (c > books[b - 1].q.length) { if (b === 66) return toast('마지막 장이에요'); b++; c = 1; }
   Object.assign(prefs, { b, c, top: 0 });
   stopScroll();
+  away = null;
+  showBack();
   near = null;
   if (!sheet || !view.land) { sheet = null; target = null; }
   drawPage(d);
   layout();
 }
 function go(b, c, v = 1, show = true) {
-  Object.assign(prefs, { b, c, top: 0 });
+  const way = Math.sign(b - prefs.b || c - prefs.c); // 0: the same chapter, so glide there instead of sliding a new sheet in
+  Object.assign(prefs, { b, c, top: way ? 0 : prefs.top });
   stopScroll();
   target = show ? { c, v } : null;
   near = null;
-  drawPage();
+  drawPage(way);
   layout();
-  if (show) { reveal(c, v); place(); }
+  show ? reveal(c, v) : prefs.top = 0;
+  place(!way);
 }
 // The way back after following a verse from a list.
 let away = null;
-function leave() { away ||= { b: prefs.b, c: prefs.c, top: prefs.top, label: $('where').textContent.replace(' ▾', '') }; showBack(); }
+function leave() { away ||= { b: prefs.b, c: prefs.c, top: prefs.top, label: name(prefs.b, prefs.c) }; showBack(); }
 function showBack() { $('back').hidden = !away; if (away) $('back').textContent = `‹ ${away.label}`; if (away) $('back').setAttribute('aria-label', away.label + '으로 돌아가기'); }
 $('back').onclick = () => { Object.assign(prefs, { b: away.b, c: away.c, top: away.top }); stopScroll(); away = null; target = sheet && prefs.b === sheet.b ? { c: sheet.c, v: sheet.v } : null; near = null; showBack(); closeOver(); drawPage(); layout(); };
-$('prev').onclick = () => turn(-1);
-$('next').onclick = () => turn(1);
 
 // ---------- original words ----------
 const short = e => e[3].split(',')[0] || (e[2].split(/[;,(]/)[0].trim() || e[2]);
@@ -421,6 +424,8 @@ function pull(dx, dy) { // moves the page by screen pixels
   place();
   return prefs.top !== was;
 }
+// Sideways strokes: from the empty strip at the left edge they pull out the drawer, over the text they change the chapter.
+const atEdge = X => X < Math.max(48, view.x + 20 * view.s), onText = X => !atEdge(X) && X < view.x + 660 * view.s;
 function onFingers(e, type, X, Y) {
   const palm = e.timeStamp - penAt < LIMITS.penGuard || Math.max(e.width, e.height) > filter.opts.maxSize;
   if (type === 'down') {
@@ -459,9 +464,9 @@ function onFingers(e, type, X, Y) {
     const ax = Math.abs(X - tip.x0), ay = Math.abs(Y - tip.y0);
     if (!drag.on) {
       if (Math.max(ax, ay) <= LIMITS.move) return;
-      if (ax > ay && !near) { // a sideways swipe changes the chapter, or pulls out the drawer when it starts near the left edge
+      if (ax > ay && !near) {
         drag = null;
-        if (X > tip.x0 && tip.x0 < view.aw * 0.3) { pinched = true; pulling = e.clientX; drawNib(false); readyDrawer(); }
+        if (X > tip.x0 && atEdge(tip.x0)) { pinched = true; pulling = e.clientX; drawNib(false); readyDrawer(); }
         return;
       }
       drag.on = true;
@@ -488,7 +493,7 @@ function onFingers(e, type, X, Y) {
 }
 let dead = null;
 function onPointer(e) {
-  if (e.target.closest?.('#fitBtn')) return;
+  if (e.target.closest?.('#fitBtn,#back') || e.pointerType !== 'touch' && e.target.closest?.('#grip')) return;
   const type = { pointerdown: 'down', pointermove: 'move', pointerup: 'up', pointercancel: 'cancel' }[e.type];
   const o = $('stage').getBoundingClientRect(), X = e.clientX - o.left, Y = e.clientY - o.top, pen = e.pointerType !== 'touch';
   if (type === 'down') drawNib(false);
@@ -502,40 +507,48 @@ function onPointer(e) {
     return;
   }
   onFingers(e, type, X, Y);
-  if (!pinched && !near && (r?.swipe === 'left' || r?.swipe === 'right')) return turn(r.swipe === 'left' ? 1 : -1);
+  if (!pinched && !near && r && onText(r.x) && (r?.swipe === 'left' || r?.swipe === 'right')) return turn(r.swipe === 'left' ? 1 : -1);
   if (!r?.tap || pinched) return;
   const n = document.elementsFromPoint(e.clientX, e.clientY).find(q => q.classList.contains('n'));
   if (n) openWords(prefs.b, +n.dataset.c, +n.dataset.v).catch(failed);
 }
 for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) $('stage').addEventListener(t, onPointer);
+let rolled = 0, rollAt = 0;
 $('stage').addEventListener('wheel', e => {
   if (e.ctrlKey || cur) return;
   stopScroll();
   const k = e.deltaMode ? 40 : 1;
-  if (!near && Math.abs(e.deltaX) > 2 * Math.abs(e.deltaY)) { if (Math.abs(e.deltaX) > 15) slide(e.deltaX < 0); return; }
+  if (!near && Math.abs(e.deltaX) > 2 * Math.abs(e.deltaY)) {
+    const fresh = e.timeStamp - rollAt > 250; // a touchpad keeps sending events after the fingers lift: one stroke, one step
+    rollAt = e.timeStamp;
+    if (fresh) rolled = 0;
+    if (rolled === null || Math.abs(rolled += e.deltaX * k) < 30) return;
+    const X = e.clientX - $('stage').getBoundingClientRect().left, d = Math.sign(rolled);
+    rolled = null;
+    if (drawerOpen || d < 0 && atEdge(X)) slide(d < 0); else if (onText(X)) turn(d);
+    return;
+  }
   pull(-e.deltaX * k, -e.deltaY * k);
 }, { passive: true });
 $('lines').onclick = e => { const n = e.target.closest('.n'); if (n && !e.detail) openWords(prefs.b, +n.dataset.c, +n.dataset.v).catch(failed); }; // keyboard only; touch and pen come through onPointer
 $('app').addEventListener('contextmenu', e => { if (e.target.id !== 'word') e.preventDefault(); });
 addEventListener('keydown', e => {
-  if (e.target.id === 'word') return;
   if (e.key === 'Escape') drawerOpen ? slide(false) : over ? closeOver() : sheet && closeWords();
+  if (e.target.id === 'word') return;
   if (over || drawerOpen) return;
   if (e.key === 'ArrowRight') turn(1);
   if (e.key === 'ArrowLeft') turn(-1);
   const by = { ArrowDown: 100, ArrowUp: -100, PageDown: view.vh * 0.9, PageUp: -view.vh * 0.9, Home: -1e6, End: 1e6 }[e.key];
-  if (by) { stopScroll(); pull(0, -by); }
+  if (by) { stopScroll(); pull(0, -by); place(true); }
   if (e.key === 'z' && (e.ctrlKey || e.metaKey)) undo();
 });
 
 // ---------- choosing, searching, backup ----------
 let over = '', genre = '', query = '', found = [], shown = 50, flat;
-function openOver(what) { slide(false); over = what; $('over').hidden = false; $('over').scrollTop = 0; drawNib(false); drawOver(); }
-function closeOver() { over = ''; $('over').hidden = true; document.activeElement?.blur(); }
-const toggle = what => () => over === what ? closeOver() : openOver(what);
-$('where').onclick = () => slide(!drawerOpen);
-$('find').onclick = () => { toggle('find')(); if (over) $('word').focus(); };
-$('menu').onclick = toggle('menu');
+function openOver(what) { slide(false); over = what; $('overbar').hidden = $('over').hidden = false; $('overname').textContent = { find: '찾기', menu: '메뉴', psalms: '시편 분류', text: '본문 불러오기' }[what]; $('over').scrollTop = 0; drawNib(false); drawOver(); }
+function closeOver() { over = ''; $('overbar').hidden = $('over').hidden = true; document.activeElement?.blur(); }
+$('grip').onclick = () => slide(!drawerOpen);
+$('shut').onclick = closeOver;
 const notedChapters = b => new Set(shownNotes().map(k => k.split('/')).filter(k => +k[1] === b).map(k => +k[2]));
 function drawOver() {
   const box = $('over');
@@ -559,7 +572,7 @@ function drawOver() {
       <div class="row">${own ? `<button data-swap>${books === own ? '개역한글로' : OWN + '으로'} 보기</button>` : ''}<button data-text>${own ? '다른 파일 불러오기' : OWN + ' 파일 불러오기'}</button></div>
       <h3>백업</h3><p>필기와 색칠은 이 탭에만 저장돼요. 앱이나 Chrome 데이터를 지우면 함께 사라지니 가끔 파일로 남겨 주세요.</p>
       <div class="row"><button data-save ${n ? '' : 'disabled'}>백업 파일 만들기</button><button data-load>백업 가져오기</button></div><p class="quiet">마지막 백업: ${last}. 가져오기는 지금 필기에 더하기만 하고 지우지 않아요.${own ? ` 백업 파일에는 ${OWN} 본문도 들어 있으니 다른 사람에게 보내지 마세요.` : ''}</p>
-      <h3>쓰는 법</h3><p>펜은 쓰고, 손가락으로 위아래로 밀면 스크롤, 옆으로 밀면 앞뒤 장으로 가요. 화면 왼쪽에서 오른쪽으로 밀면 책, 장, 절을 고르는 칸이 나와요. 절 번호를 누르면 원어가 열려요. 두 손가락으로 벌리면 커져요. 고른 펜을 한 번 더 누르면 굵기를 바꿀 수 있어요.</p>
+      <h3>쓰는 법</h3><p>펜은 쓰고, 손가락으로 위아래로 밀면 스크롤, 본문 위에서 옆으로 밀면 앞뒤 장으로 가요. 왼쪽 끝에서 오른쪽으로 밀거나 끝에 있는 회색 손잡이를 누르면 책, 장, 절, 찾기, 메뉴가 나와요. 키보드는 화살표로 움직여요. 절 번호를 누르면 원어가 열려요. 두 손가락으로 벌리면 커져요. 고른 펜을 한 번 더 누르면 굵기를 바꿀 수 있어요.</p>
       <h3>자료</h3><p class="quiet">본문: 성경전서 개역한글판 (대한성서공회, 1961). 시편 표제는 한글 본문에 들어 있지 않아 원어 칸에서만 보여요.<br>
       히브리어: Westminster Leningrad Codex, 문법 표시는 Open Scriptures Hebrew Bible (CC BY 4.0).<br>헬라어: Robinson-Pierpont 비잔틴 본문 (2018). 개역한글이 따른 본문과 다른 곳이 있어요.<br>
       사전: Strong's Dictionaries, Open Scriptures (CC BY-SA). 짧은 한국어 뜻은 AI 번역이라 틀릴 수 있어요. 같은 조건(CC BY-SA)으로 나눠요.<br>절 맞춤: Copenhagen Alliance (CC BY-SA 4.0). 모음: crizin/bible-db.<br>글꼴: IBM Plex Sans KR, Noto Serif (SIL OFL 1.1).</p></div>`;
@@ -651,6 +664,8 @@ function drawDrawer(jump) {
 $('drawer').onclick = e => {
   const t = e.target.closest('button'), d = t?.dataset;
   if (!d) return;
+  if (t.id === 'find') { openOver('find'); return $('word').focus(); }
+  if (t.id === 'menu') return openOver('menu');
   if (t.id === 'genres') { genre = ''; return openOver('psalms'); }
   const visit = (v, show) => { sheet = away = null; showBack(); go(pick.b, pick.c, v, show); };
   if ('k' in d) {
